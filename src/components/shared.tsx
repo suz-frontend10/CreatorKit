@@ -11,33 +11,33 @@ export const STAGE_META: Record<
 > = {
   lead: {
     label: "Lead",
-    badgeClass: "bg-[#F0E9DE] text-[#202522] border-[#E2E6E1]",
-    dotClass: "bg-[#879681]",
+    badgeClass: "bg-[#EAE4D8] text-[#292824] border-[#DED8CD]",
+    dotClass: "bg-[#727D64]",
   },
   qualifying: {
     label: "Qualifying",
-    badgeClass: "bg-[#ECF1F5] text-[#355166] border-[#D5E1EA]",
-    dotClass: "bg-[#627C91]",
+    badgeClass: "bg-[#EAF0F3] text-[#395060] border-[#D0DCE3]",
+    dotClass: "bg-[#526D80]",
   },
   quoted: {
     label: "Quoted",
-    badgeClass: "bg-[#F7F1E5] text-[#7C5D26] border-[#EADCC2]",
-    dotClass: "bg-[#B18A48]",
+    badgeClass: "bg-[#F5EEE2] text-[#73521D] border-[#E4D5BC]",
+    dotClass: "bg-[#9A712F]",
   },
   negotiating: {
     label: "Negotiating",
-    badgeClass: "bg-[#F7F1E5] text-[#7C5D26] border-[#E6D4B2]",
-    dotClass: "bg-[#B18A48]",
+    badgeClass: "bg-[#EADADD] text-[#6B303A] border-[#D8BEC3]",
+    dotClass: "bg-[#843C48]",
   },
   agreed: {
     label: "Agreed",
-    badgeClass: "bg-[#E8F1EB] text-[#2E573D] border-[#C9DEC9]",
-    dotClass: "bg-[#477A59]",
+    badgeClass: "bg-[#EAF0EA] text-[#3A543A] border-[#C9D8C9]",
+    dotClass: "bg-[#527052]",
   },
   declined: {
     label: "Declined",
-    badgeClass: "bg-[#F9ECEC] text-[#8C3B3B] border-[#EBD2D2]",
-    dotClass: "bg-[#B85C5C]",
+    badgeClass: "bg-[#F7E8E8] text-[#822C2F] border-[#E5C8C9]",
+    dotClass: "bg-[#A33F42]",
   },
 };
 
@@ -47,31 +47,31 @@ export const DELIVERY_META: Record<
 > = {
   not_started: {
     label: "Not started",
-    badgeClass: "bg-[#FAFAF7] text-[#68716B] border-[#E2E6E1]",
+    badgeClass: "bg-[#F7F4ED] text-[#77736C] border-[#DED8CD]",
   },
   in_progress: {
     label: "In progress",
-    badgeClass: "bg-[#ECF1F5] text-[#355166] border-[#D5E1EA]",
+    badgeClass: "bg-[#EAF0F3] text-[#395060] border-[#D0DCE3]",
   },
   draft_submitted: {
     label: "Draft submitted",
-    badgeClass: "bg-[#F7F1E5] text-[#7C5D26] border-[#EADCC2]",
+    badgeClass: "bg-[#F5EEE2] text-[#73521D] border-[#E4D5BC]",
   },
   revision_requested: {
     label: "Revision requested",
-    badgeClass: "bg-[#F7F1E5] text-[#7C5D26] border-[#EADCC2]",
+    badgeClass: "bg-[#F5EEE2] text-[#73521D] border-[#E4D5BC]",
   },
   approved: {
     label: "Approved",
-    badgeClass: "bg-[#E7EDE8] text-[#365B4D] border-[#CDD9CF]",
+    badgeClass: "bg-[#EAF0EA] text-[#3A543A] border-[#C9D8C9]",
   },
   published: {
     label: "Published",
-    badgeClass: "bg-[#E8F1EB] text-[#2E573D] border-[#C9DEC9]",
+    badgeClass: "bg-[#EAF0EA] text-[#3A543A] border-[#C9D8C9]",
   },
   completed: {
     label: "Completed",
-    badgeClass: "bg-[#E8F1EB] text-[#2E573D] border-[#C9DEC9]",
+    badgeClass: "bg-[#EAF0EA] text-[#3A543A] border-[#C9D8C9]",
   },
 };
 
@@ -81,37 +81,37 @@ export const PAYMENT_STATUS_META: Record<
 > = {
   not_invoiced: {
     label: "Not invoiced",
-    badgeClass: "bg-[#FAFAF7] text-[#68716B] border-[#E2E6E1]",
+    badgeClass: "bg-[#F7F4ED] text-[#77736C] border-[#DED8CD]",
   },
   awaiting_deposit: {
     label: "Awaiting deposit",
-    badgeClass: "bg-[#F7F1E5] text-[#7C5D26] border-[#EADCC2]",
+    badgeClass: "bg-[#F5EEE2] text-[#73521D] border-[#E4D5BC]",
   },
   partially_paid: {
     label: "Partially paid",
-    badgeClass: "bg-[#ECF1F5] text-[#355166] border-[#D5E1EA]",
+    badgeClass: "bg-[#EAF0F3] text-[#395060] border-[#D0DCE3]",
   },
   awaiting_payment: {
     label: "Awaiting payment",
-    badgeClass: "bg-[#F7F1E5] text-[#7C5D26] border-[#EADCC2]",
+    badgeClass: "bg-[#F5EEE2] text-[#73521D] border-[#E4D5BC]",
   },
   paid: {
     label: "Paid",
-    badgeClass: "bg-[#E8F1EB] text-[#2E573D] border-[#C9DEC9]",
+    badgeClass: "bg-[#EAF0EA] text-[#3A543A] border-[#C9D8C9]",
   },
   overdue: {
     label: "Overdue",
-    badgeClass: "bg-[#F9ECEC] text-[#8C3B3B] border-[#EBD2D2]",
+    badgeClass: "bg-[#F7E8E8] text-[#822C2F] border-[#E5C8C9]",
   },
 };
 
 export const INTENT_LABELS: Record<MessageIntent, string> = {
-  brand_deal: "Brand Inquiry",
-  collab_gifted: "Gifted / Barter",
-  negotiation: "Commercial Negotiation",
+  brand_deal: "Brand inquiry",
+  collab_gifted: "Gifted / barter",
+  negotiation: "Commercial negotiation",
   follow_up: "Follow-up",
-  fan_dm: "Follower Message",
-  spam: "Low-Fit Outreach",
+  fan_dm: "Follower message",
+  spam: "Low-fit outreach",
 };
 
 export function currencySymbol(currency = "INR"): string {

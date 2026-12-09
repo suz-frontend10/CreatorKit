@@ -16,6 +16,7 @@ import {
   formatMoney,
   formatRelativeTime,
 } from "./shared";
+import { SectionLabel, StudioButton } from "./ui";
 
 interface DealDetailViewProps {
   threadId: string;
@@ -24,21 +25,12 @@ interface DealDetailViewProps {
   onRefreshGlobal: () => Promise<void>;
 }
 
-type DetailTab =
-  | "overview"
-  | "conversation"
-  | "deliverables"
-  | "commercial"
-  | "payments"
-  | "activity";
-
 export function DealDetailView({
   threadId,
   onBack,
   onOpenInInbox,
   onRefreshGlobal,
 }: DealDetailViewProps) {
-  const [tab, setTab] = useState<DetailTab>("overview");
   const [thread, setThread] = useState<ThreadWithMessages | null>(null);
   const [tasks, setTasks] = useState<DealTask[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
@@ -53,7 +45,7 @@ export function DealDetailView({
     try {
       const res = await fetch(`/api/threads/${threadId}`);
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Unable to load deal.");
+      if (!res.ok) throw new Error(data.error || "Unable to load dossier.");
       setThread(data.thread);
       setTasks(data.tasks ?? []);
       setPayments(data.payments ?? []);
@@ -65,7 +57,7 @@ export function DealDetailView({
           0
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load deal.");
+      setError(err instanceof Error ? err.message : "Could not load dossier.");
     } finally {
       setLoading(false);
     }
@@ -137,15 +129,15 @@ export function DealDetailView({
 
   if (loading) {
     return (
-      <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-8 text-sm text-[#68716B]">
-        Loading collaboration details...
+      <div className="py-12 text-sm text-[#77736C]">
+        Opening collaboration dossier...
       </div>
     );
   }
 
   if (!thread) {
     return (
-      <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-8 text-sm text-[#8C3B3B]">
+      <div className="rounded-[10px] border border-[#E5C8C9] bg-[#F7E8E8] p-6 text-sm text-[#822C2F]">
         {error || "Collaboration not found."}
       </div>
     );
@@ -155,148 +147,155 @@ export function DealDetailView({
     .filter((p) => p.status === "paid")
     .reduce((s, p) => s + p.amount, 0);
 
+  const nextTask = tasks.find((t) => !t.completed);
+  const nextRequiredAction = thread.requiresApproval
+    ? "Review and approve pending reply in Inbox"
+    : thread.stage !== "agreed" && thread.stage !== "declined"
+      ? thread.missingRequirements.length > 0
+        ? `Gather missing details (${thread.missingRequirements.join(", ")})`
+        : "Confirm agreement when terms are finalized"
+      : nextTask
+        ? nextTask.title
+        : "All checklist items completed";
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+    <div className="space-y-8">
+      {/* Dossier Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#DED8CD] pb-6">
+        <div className="space-y-2">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#202522] hover:bg-[#F0E9DE]"
+            className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#77736C] hover:text-[#292824]"
           >
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft className="h-3.5 w-3.5" />
             Back to Deals
           </button>
-          <div>
-            <h1 className="text-[26px] font-semibold tracking-tight text-[#202522]">
-              {thread.brandName || thread.senderName}
-            </h1>
-            <p className="text-xs text-[#68716B]">
-              {thread.senderHandle}
-              {thread.contactEmail ? ` · ${thread.contactEmail}` : ""}
-            </p>
-          </div>
+          <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[#77736C]">
+            Collaboration dossier
+          </p>
+          <h1
+            className="font-editorial font-normal tracking-[-0.02em] text-[#292824]"
+            style={{ fontSize: "clamp(2rem, 3.5vw, 2.75rem)", lineHeight: 1.1 }}
+          >
+            {thread.brandName || thread.senderName}
+          </h1>
+          <p className="text-[14px] text-[#77736C]">
+            {thread.collaborationType || "Sponsored collaboration"} ·{" "}
+            {thread.senderHandle}
+            {thread.contactEmail ? ` · ${thread.contactEmail}` : ""}
+          </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onOpenInInbox(thread.id)}
-          className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#365B4D] px-4 py-2 text-xs font-medium text-white hover:bg-[#29483C]"
-        >
-          <MessageSquare className="h-4 w-4" />
-          Open in Inbox
-        </button>
+        <div className="flex flex-col items-start gap-2 sm:items-end">
+          <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#77736C]">
+            {thread.stage === "agreed" ? "Agreed value" : "Proposed / Quoted"}
+          </p>
+          <p className="font-editorial text-[34px] leading-none text-[#292824]">
+            {formatMoney(
+              thread.agreedTotal ?? thread.quotedTotal ?? thread.proposedBudget,
+              thread.currency
+            )}
+          </p>
+          <StudioButton
+            onClick={() => onOpenInInbox(thread.id)}
+            className="mt-2"
+          >
+            <MessageSquare className="h-4 w-4" />
+            Open conversation
+          </StudioButton>
+        </div>
       </div>
 
       {error && (
-        <div className="rounded-lg border border-[#EBD2D2] bg-[#F9ECEC] px-4 py-2.5 text-xs text-[#8C3B3B]">
+        <div className="rounded-[7px] border border-[#E5C8C9] bg-[#F7E8E8] px-4 py-2.5 text-xs text-[#822C2F]">
           {error}
         </div>
       )}
 
-      {/* Separated Lifecycle Strip */}
-      <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-4 sm:grid-cols-3">
-        <div>
-          <p className="text-xs text-[#68716B]">Negotiation status</p>
-          <span
-            className={`mt-1.5 inline-block rounded-md border px-2.5 py-1 text-xs font-medium ${STAGE_META[thread.stage].badgeClass}`}
-          >
-            {STAGE_META[thread.stage].label}
-          </span>
+      {/* Next Required Action + Separated Statuses */}
+      <div className="grid grid-cols-1 gap-6 rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-5 lg:grid-cols-12">
+        <div className="lg:col-span-6 space-y-1">
+          <SectionLabel>Next required action</SectionLabel>
+          <p className="font-editorial text-[20px] text-[#843C48]">
+            {nextRequiredAction}
+          </p>
         </div>
-        <div>
-          <p className="text-xs text-[#68716B]">Delivery status</p>
-          <select
-            value={thread.deliveryStatus}
-            onChange={(e) =>
-              updateDeliveryStatus(e.target.value as DeliveryStatus)
-            }
-            className="mt-1 rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-2.5 py-1 text-xs font-medium text-[#202522]"
-          >
-            {Object.entries(DELIVERY_META).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <p className="text-xs text-[#68716B]">Payment status</p>
-          <span
-            className={`mt-1.5 inline-block rounded-md border px-2.5 py-1 text-xs font-medium ${PAYMENT_STATUS_META[thread.paymentStatus].badgeClass}`}
-          >
-            {PAYMENT_STATUS_META[thread.paymentStatus].label}
-          </span>
+
+        <div className="grid grid-cols-3 gap-3 lg:col-span-6 text-xs">
+          <div>
+            <p className="text-[#77736C]">Negotiation</p>
+            <span
+              className={`mt-1.5 inline-block rounded-[6px] border px-2 py-0.5 font-medium ${STAGE_META[thread.stage].badgeClass}`}
+            >
+              {STAGE_META[thread.stage].label}
+            </span>
+          </div>
+          <div>
+            <p className="text-[#77736C]">Delivery</p>
+            <select
+              aria-label="Delivery status"
+              value={thread.deliveryStatus}
+              onChange={(e) =>
+                updateDeliveryStatus(e.target.value as DeliveryStatus)
+              }
+              className="mt-1 w-full rounded-[6px] border border-[#DED8CD] bg-[#F7F4ED] px-2 py-1 font-medium text-[#292824]"
+            >
+              {Object.entries(DELIVERY_META).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <p className="text-[#77736C]">Payment</p>
+            <span
+              className={`mt-1.5 inline-block rounded-[6px] border px-2 py-0.5 font-medium ${PAYMENT_STATUS_META[thread.paymentStatus].badgeClass}`}
+            >
+              {PAYMENT_STATUS_META[thread.paymentStatus].label}
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Progressive Disclosure Tabs */}
-      <div className="flex flex-wrap gap-1.5 border-b border-[#E2E6E1] pb-2">
-        {(
-          [
-            { id: "overview", label: "Overview" },
-            { id: "conversation", label: "Conversation" },
-            { id: "deliverables", label: `Deliverables (${tasks.length})` },
-            { id: "commercial", label: "Commercial terms" },
-            { id: "payments", label: `Payments (${payments.length})` },
-            { id: "activity", label: "Activity history" },
-          ] as const
-        ).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setTab(item.id)}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-              tab === item.id
-                ? "bg-[#E7EDE8] text-[#365B4D] border border-[#CDD9CF]"
-                : "text-[#68716B] hover:text-[#202522]"
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-
-      {tab === "overview" && (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 space-y-3 lg:col-span-7">
-            <h2 className="text-[16px] font-semibold text-[#202522]">
-              Collaboration summary
-            </h2>
-            <div className="grid grid-cols-2 gap-3 text-sm">
-              <SummaryCell
-                label="Brand contact"
-                value={thread.senderName}
-              />
-              <SummaryCell
-                label="Collaboration type"
-                value={thread.collaborationType || "Sponsored collaboration"}
-              />
-              <SummaryCell
-                label="Campaign objective"
-                value={thread.campaignObjective || "Not specified"}
-              />
-              <SummaryCell
-                label="Timeline"
-                value={thread.timeline || "Pending confirmation"}
-              />
-              <SummaryCell
-                label="Deliverables"
-                value={thread.deliverables.join(", ") || "Pending scope"}
-              />
-              <SummaryCell
-                label={thread.stage === "agreed" ? "Agreed amount" : "Quoted amount"}
-                value={formatMoney(
-                  thread.agreedTotal ?? thread.quotedTotal ?? thread.proposedBudget,
-                  thread.currency
-                )}
-              />
+      {/* Main Dossier Body: Asymmetric 2-Column Editorial Layout */}
+      <div className="grid grid-cols-1 gap-10 lg:grid-cols-12">
+        {/* Left Column: Overview + Deliverables Checklist + Conversation */}
+        <div className="space-y-8 lg:col-span-7">
+          <section className="space-y-3">
+            <SectionLabel>Collaboration overview</SectionLabel>
+            <div className="grid grid-cols-1 gap-4 border-t border-[#DED8CD] pt-3 sm:grid-cols-2 text-sm">
+              <div>
+                <p className="text-[12px] text-[#77736C]">Deliverables</p>
+                <p className="mt-0.5 font-medium text-[#292824]">
+                  {thread.deliverables.join(", ") || "Pending qualification"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[12px] text-[#77736C]">Campaign objective</p>
+                <p className="mt-0.5 font-medium text-[#292824]">
+                  {thread.campaignObjective || "Not specified"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[12px] text-[#77736C]">Timeline</p>
+                <p className="mt-0.5 font-medium text-[#292824]">
+                  {thread.timeline || "Not confirmed"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[12px] text-[#77736C]">Contact</p>
+                <p className="mt-0.5 font-medium text-[#292824]">
+                  {thread.senderName}
+                </p>
+              </div>
             </div>
 
             {thread.stage !== "agreed" && thread.stage !== "declined" && (
-              <div className="mt-4 rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-4 space-y-3">
-                <p className="text-xs font-semibold text-[#202522]">
-                  Ready to confirm this agreement?
+              <div className="mt-3 rounded-[8px] border border-[#DED8CD] bg-[#EAE4D8]/60 p-4 space-y-2.5">
+                <p className="text-[13px] font-medium text-[#292824]">
+                  Explicitly confirm this collaboration agreement
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
@@ -304,226 +303,211 @@ export function DealDetailView({
                     min={0}
                     value={agreeAmount}
                     onChange={(e) => setAgreeAmount(Number(e.target.value))}
-                    className="w-40 rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] px-3 py-2 text-sm text-[#202522]"
+                    className="w-40 rounded-[7px] border border-[#DED8CD] bg-[#FFFDF9] px-3 py-2 text-sm text-[#292824]"
                   />
-                  <button
-                    type="button"
-                    onClick={confirmAgreement}
-                    className="min-h-[40px] rounded-lg bg-[#365B4D] px-4 py-2 text-xs font-medium text-white hover:bg-[#29483C]"
-                  >
-                    Confirm Agreement &amp; Generate Checklist
-                  </button>
+                  <StudioButton onClick={confirmAgreement}>
+                    Confirm Agreement
+                  </StudioButton>
                 </div>
               </div>
             )}
-          </div>
+          </section>
 
-          <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 space-y-3 lg:col-span-5">
-            <h2 className="text-[16px] font-semibold text-[#202522]">
-              Progress &amp; outstanding actions
-            </h2>
-            <p className="text-xs text-[#68716B]">
-              {tasks.filter((t) => t.completed).length} of {tasks.length}{" "}
-              checklist items completed · Paid{" "}
-              {formatMoney(paidSum, thread.currency)}
-            </p>
-            {thread.missingRequirements.length > 0 && (
-              <div className="rounded-lg border border-[#EADCC2] bg-[#F7F1E5] p-3 text-xs text-[#7C5D26]">
-                Missing details: {thread.missingRequirements.join(", ")}
-              </div>
-            )}
-            <div className="space-y-2">
-              {tasks
-                .filter((t) => !t.completed)
-                .slice(0, 4)
-                .map((task) => (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between border-b border-[#DED8CD] pb-2">
+              <SectionLabel>Deliverables &amp; milestones</SectionLabel>
+              {tasks.length === 0 && (
+                <button
+                  type="button"
+                  onClick={generateChecklist}
+                  className="text-[12px] font-medium text-[#843C48] hover:underline"
+                >
+                  Generate checklist
+                </button>
+              )}
+            </div>
+
+            {tasks.length === 0 ? (
+              <p className="text-sm text-[#77736C]">
+                No deliverable milestones yet. Confirm the agreement or generate
+                a checklist.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#DED8CD]">
+                {tasks.map((task) => (
                   <button
                     key={task.id}
                     type="button"
                     onClick={() => toggleTask(task)}
-                    className="flex w-full items-start gap-2 rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-left text-xs"
+                    className="flex w-full items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-[#FFFDF9]/60 px-1"
                   >
-                    <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#68716B]" />
-                    <span className="text-[#202522]">{task.title}</span>
+                    <div className="flex items-center gap-3">
+                      {task.completed ? (
+                        <CheckCircle2 className="h-4 w-4 text-[#527052]" />
+                      ) : (
+                        <Circle className="h-4 w-4 text-[#77736C]" />
+                      )}
+                      <span
+                        className={`text-[14px] ${
+                          task.completed
+                            ? "line-through text-[#77736C]"
+                            : "text-[#292824]"
+                        }`}
+                      >
+                        {task.title}
+                      </span>
+                    </div>
+                    <span className="text-[12px] text-[#77736C]">
+                      {task.dueDate || "Undated"}
+                    </span>
                   </button>
                 ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {tab === "conversation" && (
-        <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 space-y-3">
-          {thread.messages
-            .filter((m) => m.status !== "rejected")
-            .map((m) => (
-              <div
-                key={m.id}
-                className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3.5"
-              >
-                <div className="flex justify-between text-xs text-[#68716B]">
-                  <span className="font-medium text-[#202522]">
-                    {m.sender === "brand"
-                      ? thread.senderName
-                      : m.sender === "ai_auto"
-                        ? "Assistant (Automatic)"
-                        : "Creator / Approved"}
-                  </span>
-                  <span>{formatRelativeTime(m.createdAt)}</span>
-                </div>
-                <p className="mt-1.5 text-sm text-[#202522]">{m.body}</p>
               </div>
-            ))}
-        </div>
-      )}
-
-      {tab === "deliverables" && (
-        <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[16px] font-semibold text-[#202522]">
-              Deliverables &amp; milestones
-            </h2>
-            {tasks.length === 0 && (
-              <button
-                type="button"
-                onClick={generateChecklist}
-                className="min-h-[38px] rounded-lg bg-[#365B4D] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#29483C]"
-              >
-                Generate Checklist
-              </button>
             )}
-          </div>
-          {tasks.length === 0 ? (
-            <p className="text-sm text-[#68716B]">
-              No deliverable tasks yet.
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {tasks.map((task) => (
-                <button
-                  key={task.id}
-                  type="button"
-                  onClick={() => toggleTask(task)}
-                  className="flex w-full items-center justify-between gap-3 rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3.5 py-2.5 text-left"
-                >
-                  <div className="flex items-center gap-2.5">
-                    {task.completed ? (
-                      <CheckCircle2 className="h-4 w-4 text-[#477A59]" />
-                    ) : (
-                      <Circle className="h-4 w-4 text-[#68716B]" />
-                    )}
-                    <span
-                      className={`text-sm ${
-                        task.completed
-                          ? "line-through text-[#68716B]"
-                          : "text-[#202522]"
-                      }`}
-                    >
-                      {task.title}
+          </section>
+
+          <section className="space-y-3">
+            <SectionLabel className="border-b border-[#DED8CD] pb-2">
+              Conversation history
+            </SectionLabel>
+            <div className="divide-y divide-[#DED8CD]">
+              {thread.messages
+                .filter((m) => m.status !== "rejected")
+                .map((m) => (
+                  <div key={m.id} className="py-3 text-sm">
+                    <div className="flex justify-between text-[12px] text-[#77736C]">
+                      <span className="font-medium text-[#292824]">
+                        {m.sender === "brand" ? thread.senderName : "You / Assistant"}
+                      </span>
+                      <span>{formatRelativeTime(m.createdAt)}</span>
+                    </div>
+                    <p className="mt-1 text-[14px] text-[#292824]">{m.body}</p>
+                  </div>
+                ))}
+            </div>
+          </section>
+        </div>
+
+        {/* Right Column: Commercial Terms + Payments + Expandable Activity */}
+        <div className="space-y-8 lg:col-span-5">
+          <section className="rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-5 space-y-3">
+            <SectionLabel>Commercial terms</SectionLabel>
+            <div className="divide-y divide-[#DED8CD] text-sm">
+              <TermRow
+                label="Brand offer"
+                value={formatMoney(thread.proposedBudget, thread.currency)}
+              />
+              <TermRow
+                label="Target quotation"
+                value={formatMoney(thread.quotedTotal, thread.currency)}
+              />
+              <TermRow
+                label="Private floor (creator only)"
+                value={formatMoney(thread.floorTotal, thread.currency)}
+                confidential
+              />
+              <TermRow
+                label="Usage rights"
+                value={thread.usageRightsRequested || "Not specified"}
+              />
+              <TermRow
+                label="Exclusivity"
+                value={thread.exclusivityRequested || "None"}
+              />
+            </div>
+
+            <details className="border-t border-[#DED8CD] pt-3">
+              <summary className="cursor-pointer text-[12px] font-medium text-[#77736C] hover:text-[#292824]">
+                Payment terms &amp; revision metadata
+              </summary>
+              <div className="mt-2 space-y-1.5 text-[12px] text-[#77736C]">
+                <p>{thread.paymentTerms || "Standard creator payment terms"}</p>
+                <p>Deal revision #{thread.dealRevision}</p>
+              </div>
+            </details>
+          </section>
+
+          <section className="rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-5 space-y-3">
+            <div className="flex items-baseline justify-between">
+              <SectionLabel>Payments</SectionLabel>
+              <span className="text-[12px] font-medium text-[#3A543A]">
+                Received: {formatMoney(paidSum, thread.currency)}
+              </span>
+            </div>
+            {payments.length === 0 ? (
+              <p className="text-[13px] text-[#77736C]">
+                No payment records entered yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#DED8CD]">
+                {payments.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between py-2.5 text-[13px]"
+                  >
+                    <div>
+                      <p className="font-medium capitalize text-[#292824]">
+                        {p.kind} · {formatMoney(p.amount, p.currency)}
+                      </p>
+                      <p className="text-[11px] text-[#77736C]">
+                        {p.invoiceReference || "No invoice ref"} ·{" "}
+                        {p.dueDate ? `Due ${p.dueDate}` : "No due date"}
+                      </p>
+                    </div>
+                    <span className="text-[12px] font-medium text-[#77736C]">
+                      {p.status}
                     </span>
                   </div>
-                  <span className="text-xs text-[#68716B]">
-                    {task.dueDate || "No date"}
+                ))}
+              </div>
+            )}
+          </section>
+
+          <details className="rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-5">
+            <summary className="cursor-pointer text-[11px] font-medium uppercase tracking-[0.12em] text-[#77736C]">
+              Activity history ({activity.length})
+            </summary>
+            <div className="mt-3 divide-y divide-[#DED8CD]">
+              {activity.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="flex items-baseline justify-between gap-2 py-2 text-[12px]"
+                >
+                  <span className="text-[#292824]">{ev.summary}</span>
+                  <span className="shrink-0 text-[#77736C]">
+                    {formatRelativeTime(ev.createdAt)}
                   </span>
-                </button>
+                </div>
               ))}
             </div>
-          )}
+          </details>
         </div>
-      )}
-
-      {tab === "commercial" && (
-        <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 grid grid-cols-1 gap-4 sm:grid-cols-2 text-sm">
-          <SummaryCell
-            label="Brand offer"
-            value={formatMoney(thread.proposedBudget, thread.currency)}
-          />
-          <SummaryCell
-            label="Target quotation"
-            value={formatMoney(thread.quotedTotal, thread.currency)}
-          />
-          <SummaryCell
-            label="Private floor (creator only)"
-            value={formatMoney(thread.floorTotal, thread.currency)}
-          />
-          <SummaryCell
-            label="Confirmed agreed total"
-            value={formatMoney(thread.agreedTotal, thread.currency)}
-          />
-          <SummaryCell
-            label="Usage rights"
-            value={thread.usageRightsRequested || "Not specified"}
-          />
-          <SummaryCell
-            label="Exclusivity"
-            value={thread.exclusivityRequested || "None"}
-          />
-          <SummaryCell
-            label="Payment terms"
-            value={thread.paymentTerms || "Standard creator terms"}
-          />
-        </div>
-      )}
-
-      {tab === "payments" && (
-        <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 space-y-3">
-          {payments.length === 0 ? (
-            <p className="text-sm text-[#68716B]">
-              No payment records logged for this collaboration yet. Use the
-              Payments workspace to add a deposit or invoice record.
-            </p>
-          ) : (
-            payments.map((p) => (
-              <div
-                key={p.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3 text-sm"
-              >
-                <div>
-                  <p className="font-medium text-[#202522]">
-                    {p.kind.toUpperCase()} · {formatMoney(p.amount, p.currency)}
-                  </p>
-                  <p className="text-xs text-[#68716B]">
-                    {p.invoiceReference || "No invoice ref"} · Due{" "}
-                    {p.dueDate || "TBD"} · Creator-recorded
-                  </p>
-                </div>
-                <span className="rounded-md border border-[#E2E6E1] bg-[#FFFFFF] px-2.5 py-1 text-xs font-medium text-[#202522]">
-                  {p.status}
-                </span>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {tab === "activity" && (
-        <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 space-y-2.5">
-          {activity.length === 0 ? (
-            <p className="text-sm text-[#68716B]">No activity recorded yet.</p>
-          ) : (
-            activity.map((ev) => (
-              <div
-                key={ev.id}
-                className="flex items-center justify-between border-b border-[#E2E6E1] pb-2 text-xs last:border-none"
-              >
-                <span className="text-[#202522]">{ev.summary}</span>
-                <span className="text-[#68716B]">
-                  {formatRelativeTime(ev.createdAt)}
-                </span>
-              </div>
-            ))
-          )}
-        </div>
-      )}
+      </div>
     </div>
   );
 }
 
-function SummaryCell({ label, value }: { label: string; value: string }) {
+function TermRow({
+  label,
+  value,
+  confidential,
+}: {
+  label: string;
+  value: string;
+  confidential?: boolean;
+}) {
   return (
-    <div className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3">
-      <p className="text-xs text-[#68716B]">{label}</p>
-      <p className="mt-1 font-medium text-[#202522]">{value}</p>
+    <div className="flex items-baseline justify-between gap-3 py-2.5">
+      <span className={confidential ? "text-[#73521D]" : "text-[#77736C]"}>
+        {label}
+      </span>
+      <span
+        className={`text-right font-medium ${
+          confidential ? "text-[#73521D]" : "text-[#292824]"
+        }`}
+      >
+        {value}
+      </span>
     </div>
   );
 }

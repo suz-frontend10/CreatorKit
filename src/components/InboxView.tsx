@@ -27,6 +27,7 @@ import {
   formatMoney,
   formatRelativeTime,
 } from "./shared";
+import { EditorialPageHeader, SectionLabel, StudioButton } from "./ui";
 
 interface InboxViewProps {
   threads: Thread[];
@@ -51,6 +52,7 @@ export function InboxView({
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [search, setSearch] = useState("");
   const [showDetails, setShowDetails] = useState(true);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [mobilePane, setMobilePane] = useState<"list" | "chat">("list");
   const [draftEdit, setDraftEdit] = useState("");
   const [isEditingDraft, setIsEditingDraft] = useState(false);
@@ -139,9 +141,9 @@ export function InboxView({
       if (data.deliveryWarning) {
         setFeedback(data.deliveryWarning);
       } else if (action === "approve") {
-        setFeedback("Reply approved and recorded.");
+        setFeedback("Response approved and sent.");
       } else if (action === "decline") {
-        setFeedback("Collaboration declined.");
+        setFeedback("Collaboration marked as declined.");
       }
       await onRefresh(selectedThread.id);
     } catch (err) {
@@ -154,55 +156,52 @@ export function InboxView({
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-[28px] font-semibold tracking-tight text-[#202522]">
-            Inbox
-          </h1>
-          <p className="text-sm text-[#68716B]">
-            Review brand conversations, check pricing recommendations, and
-            approve outgoing replies.
-          </p>
-        </div>
-        {selectedThread && (
-          <button
-            type="button"
-            onClick={() => setShowDetails((v) => !v)}
-            className="hidden min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#202522] hover:bg-[#F0E9DE] lg:inline-flex"
-          >
-            {showDetails ? (
-              <>
-                <PanelRightClose className="h-4 w-4" />
-                Hide details
-              </>
-            ) : (
-              <>
-                <PanelRightOpen className="h-4 w-4" />
-                Show details
-              </>
-            )}
-          </button>
-        )}
-      </div>
+    <div className="space-y-6">
+      <EditorialPageHeader
+        eyebrow="Conversation studio"
+        title="Inbox"
+        subtitle="Read brand correspondence in context, inspect your rate-card alignment, and sign off before any commercial reply is sent."
+        action={
+          selectedThread && (
+            <div className="hidden xl:block">
+              <StudioButton
+                variant="secondary"
+                onClick={() => setShowDetails((v) => !v)}
+              >
+                {showDetails ? (
+                  <>
+                    <PanelRightClose className="h-4 w-4" />
+                    Hide commercial brief
+                  </>
+                ) : (
+                  <>
+                    <PanelRightOpen className="h-4 w-4" />
+                    Show commercial brief
+                  </>
+                )}
+              </StudioButton>
+            </div>
+          )
+        }
+      />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Conversation List */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+        {/* Conversation Index */}
         <section
-          className={`flex flex-col rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] lg:col-span-4 xl:col-span-3 lg:h-[calc(100vh-13.5rem)] ${
+          className={`flex flex-col rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] lg:col-span-4 xl:col-span-3 lg:max-h-[760px] ${
             mobilePane === "chat" ? "hidden lg:flex" : "flex"
           }`}
         >
-          <div className="border-b border-[#E2E6E1] p-3 space-y-2.5">
+          <div className="border-b border-[#DED8CD] p-3.5 space-y-3">
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search brand, handle, or message..."
+              placeholder="Filter by brand or handle..."
               aria-label="Search conversations"
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522] placeholder:text-[#68716B]"
+              className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-[13px] text-[#292824] placeholder:text-[#77736C]"
             />
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1">
               {(
                 [
                   { id: "all", label: "All" },
@@ -216,10 +215,10 @@ export function InboxView({
                   key={tab.id}
                   type="button"
                   onClick={() => setFilter(tab.id)}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  className={`rounded-[6px] px-2.5 py-1 text-[12px] font-medium transition-colors ${
                     filter === tab.id
-                      ? "bg-[#E7EDE8] text-[#365B4D] border border-[#CDD9CF]"
-                      : "bg-[#FAFAF7] text-[#68716B] border border-[#E2E6E1] hover:text-[#202522]"
+                      ? "bg-[#EADADD] text-[#6B303A]"
+                      : "text-[#77736C] hover:bg-[#EAE4D8]/60 hover:text-[#292824]"
                   }`}
                 >
                   {tab.label}
@@ -228,9 +227,9 @@ export function InboxView({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-[#E2E6E1]">
+          <div className="flex-1 overflow-y-auto divide-y divide-[#DED8CD]">
             {filteredThreads.length === 0 ? (
-              <div className="p-6 text-center text-sm text-[#68716B]">
+              <div className="p-6 text-center text-[13px] text-[#77736C]">
                 No conversations match this filter.
               </div>
             ) : (
@@ -245,8 +244,8 @@ export function InboxView({
                       onSelectThread(t.id);
                       setMobilePane("chat");
                     }}
-                    className={`w-full p-3.5 text-left transition-colors ${
-                      active ? "bg-[#E7EDE8]/70" : "hover:bg-[#FAFAF7]"
+                    className={`w-full p-4 text-left transition-colors duration-150 ${
+                      active ? "bg-[#EADADD]/45" : "hover:bg-[#F7F4ED]/80"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -255,40 +254,34 @@ export function InboxView({
                           {t.requiresApproval && (
                             <span
                               title="Needs your approval"
-                              className="h-2 w-2 shrink-0 rounded-full bg-[#B18A48]"
+                              className="h-2 w-2 shrink-0 rounded-full bg-[#843C48]"
                             />
                           )}
-                          <span className="truncate text-[14px] font-semibold text-[#202522]">
+                          <span className="truncate text-[14px] font-semibold text-[#292824]">
                             {t.brandName || t.senderName}
                           </span>
                         </div>
-                        <p className="truncate text-xs text-[#68716B]">
+                        <p className="truncate text-[12px] text-[#77736C]">
                           {t.senderHandle}
                         </p>
                       </div>
-                      <span className="shrink-0 text-xs text-[#68716B]">
+                      <span className="shrink-0 text-[11px] text-[#77736C]">
                         {formatRelativeTime(t.updatedAt)}
                       </span>
                     </div>
 
-                    <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#68716B]">
+                    <p className="mt-2 line-clamp-2 text-[13px] leading-snug text-[#77736C]">
                       {t.lastMessagePreview}
                     </p>
 
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${stage.badgeClass}`}
-                      >
+                    <div className="mt-2.5 flex items-center justify-between text-[11px]">
+                      <span className="font-medium text-[#292824]">
                         {stage.label}
+                        {t.aiPaused ? " · Paused" : ""}
                       </span>
-                      {t.aiPaused && (
-                        <span className="rounded-md border border-[#D5E1EA] bg-[#ECF1F5] px-2 py-0.5 text-[11px] font-medium text-[#355166]">
-                          Paused
-                        </span>
-                      )}
                       {t.quotedTotal ? (
-                        <span className="rounded-md border border-[#E2E6E1] bg-[#FAFAF7] px-2 py-0.5 text-[11px] font-medium text-[#202522]">
-                          Quote {formatMoney(t.quotedTotal, t.currency)}
+                        <span className="font-medium text-[#843C48]">
+                          {formatMoney(t.quotedTotal, t.currency)}
                         </span>
                       ) : null}
                     </div>
@@ -299,51 +292,60 @@ export function InboxView({
           </div>
         </section>
 
-        {/* Conversation View */}
+        {/* Spacious Conversation Reading Canvas */}
         <section
-          className={`flex flex-col rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] ${
+          className={`flex flex-col rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] ${
             showDetails
-              ? "lg:col-span-5 xl:col-span-6"
+              ? "lg:col-span-8 xl:col-span-6"
               : "lg:col-span-8 xl:col-span-9"
-          } lg:h-[calc(100vh-13.5rem)] ${
+          } ${
             mobilePane === "list" ? "hidden lg:flex" : "flex"
           }`}
         >
           {!selectedThread ? (
-            <div className="flex flex-1 items-center justify-center p-8 text-sm text-[#68716B]">
-              Select a conversation to view messages and review drafts.
+            <div className="flex flex-1 items-center justify-center p-8 text-[14px] text-[#77736C]">
+              Select a conversation to read the correspondence.
             </div>
           ) : (
             <>
-              {/* Header with contextual actions */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E6E1] px-4 py-3">
-                <div className="flex items-center gap-2.5">
+              {/* Conversation Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DED8CD] px-5 py-3.5">
+                <div className="flex items-center gap-3">
                   <button
                     type="button"
+                    aria-label="Back to conversation list"
                     onClick={() => setMobilePane("list")}
-                    className="inline-flex min-h-[36px] items-center rounded-lg border border-[#E2E6E1] px-2.5 text-xs font-medium text-[#202522] lg:hidden"
+                    className="inline-flex min-h-[38px] items-center rounded-[7px] border border-[#DED8CD] px-2.5 text-xs text-[#292824] lg:hidden"
                   >
                     <ArrowLeft className="h-4 w-4" />
                   </button>
                   <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-[16px] font-semibold text-[#202522]">
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <h2 className="font-editorial text-[21px] text-[#292824]">
                         {selectedThread.brandName || selectedThread.senderName}
                       </h2>
-                      <span className="text-xs text-[#68716B]">
+                      <span className="text-[12px] text-[#77736C]">
                         {selectedThread.senderHandle}
                       </span>
                     </div>
-                    <p className="text-xs text-[#68716B]">
+                    <p className="text-[12px] text-[#77736C]">
                       {INTENT_LABELS[selectedThread.intent]} ·{" "}
                       {selectedThread.aiPaused
-                        ? "Assistant paused (manual mode)"
+                        ? "Assistant paused"
                         : "Assistant active"}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMobileDrawerOpen(true)}
+                    className="inline-flex min-h-[36px] items-center rounded-[7px] border border-[#DED8CD] px-2.5 text-[12px] font-medium text-[#292824] xl:hidden"
+                  >
+                    Details
+                  </button>
+
                   <button
                     type="button"
                     disabled={busy !== null}
@@ -352,17 +354,17 @@ export function InboxView({
                         aiPaused: !selectedThread.aiPaused,
                       })
                     }
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#202522] hover:bg-[#F0E9DE]"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[7px] border border-[#DED8CD] bg-[#FFFDF9] px-3 py-1.5 text-[12px] font-medium text-[#292824] hover:bg-[#EAE4D8]/60"
                   >
                     {selectedThread.aiPaused ? (
                       <>
-                        <Play className="h-3.5 w-3.5 text-[#365B4D]" />
-                        Resume Assistant
+                        <Play className="h-3.5 w-3.5 text-[#527052]" />
+                        Resume assistant
                       </>
                     ) : (
                       <>
-                        <Pause className="h-3.5 w-3.5 text-[#68716B]" />
-                        Pause Assistant
+                        <Pause className="h-3.5 w-3.5 text-[#77736C]" />
+                        Pause assistant
                       </>
                     )}
                   </button>
@@ -375,19 +377,19 @@ export function InboxView({
                         onClick={() =>
                           handleAction("decline", { sendPoliteDecline: true })
                         }
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#EBD2D2] bg-[#F9ECEC] px-3 py-1.5 text-xs font-medium text-[#8C3B3B] hover:bg-[#f4dfdf]"
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-[7px] border border-[#E5C8C9] bg-[#F7E8E8] px-3 py-1.5 text-[12px] font-medium text-[#822C2F] hover:bg-[#efe0e0]"
                       >
                         <X className="h-3.5 w-3.5" />
-                        Decline Collaboration
+                        Decline opportunity
                       </button>
                     )}
 
                   <button
                     type="button"
                     onClick={() => onOpenDeal(selectedThread.id)}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-1.5 text-xs font-medium text-[#202522] hover:bg-[#F0E9DE]"
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-[7px] border border-[#DED8CD] px-3 py-1.5 text-[12px] font-medium text-[#292824] hover:bg-[#EAE4D8]/60"
                   >
-                    View Deal
+                    Dossier
                     <ExternalLink className="h-3.5 w-3.5" />
                   </button>
 
@@ -399,87 +401,78 @@ export function InboxView({
                         archived: !selectedThread.archived,
                       })
                     }
-                    title={
-                      selectedThread.archived ? "Unarchive" : "Archive conversation"
-                    }
-                    className="inline-flex min-h-[36px] items-center rounded-lg border border-[#E2E6E1] px-2.5 text-xs text-[#68716B] hover:bg-[#FAFAF7] hover:text-[#202522]"
+                    title={selectedThread.archived ? "Unarchive" : "Archive"}
+                    className="inline-flex min-h-[36px] items-center rounded-[7px] border border-[#DED8CD] px-2.5 text-[#77736C] hover:text-[#292824]"
                   >
                     <Archive className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
 
-              {/* Message Transcript */}
-              <div className="flex-1 overflow-y-auto space-y-4 p-4">
+              {/* Editorial Correspondence Stream (no oversized colorful chat bubbles) */}
+              <div className="min-h-[180px] max-h-[380px] overflow-y-auto divide-y divide-[#DED8CD]/70 px-5 py-2">
                 {selectedThread.messages
                   .filter((m) => m.status !== "rejected")
                   .map((m) => {
                     const isBrand = m.sender === "brand";
                     const isPending = m.status === "pending_approval";
-                    const senderLabel = isBrand
+                    const roleLabel = isBrand
                       ? selectedThread.senderName
                       : m.sender === "ai_auto"
-                        ? "Assistant (Automatic)"
+                        ? "Assistant · Sent automatically"
                         : m.sender === "ai_approved"
                           ? isPending
-                            ? "Assistant Draft (Pending Approval)"
-                            : "Assistant (Creator Approved)"
-                          : "You (Manual Reply)";
+                            ? "Assistant Draft · Pending your approval"
+                            : "Assistant · Approved by you"
+                          : "You · Manual reply";
+
+                    const accentBorder = isBrand
+                      ? "border-l-2 border-[#DED8CD]"
+                      : isPending
+                        ? "border-l-2 border-[#843C48] bg-[#EADADD]/25"
+                        : m.sender === "ai_auto"
+                          ? "border-l-2 border-[#727D64] bg-[#F7F4ED]/70"
+                          : "border-l-2 border-[#527052] bg-[#F7F4ED]/70";
 
                     return (
-                      <div
+                      <article
                         key={m.id}
-                        className={`flex flex-col ${
-                          isBrand ? "items-start" : "items-end"
-                        }`}
+                        className={`my-3 pl-4 pr-3 py-2.5 rounded-r-[8px] ${accentBorder}`}
                       >
-                        <div className="mb-1 flex items-center gap-2 text-xs text-[#68716B]">
-                          <span className="font-medium text-[#202522]">
-                            {senderLabel}
+                        <div className="flex items-baseline justify-between gap-2 text-[12px]">
+                          <span className="font-medium text-[#292824]">
+                            {roleLabel}
                           </span>
-                          <span>·</span>
-                          <span>{formatRelativeTime(m.createdAt)}</span>
+                          <span className="text-[#77736C]">
+                            {formatRelativeTime(m.createdAt)}
+                          </span>
                         </div>
-                        <div
-                          className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed ${
-                            isBrand
-                              ? "border border-[#E2E6E1] bg-[#FAFAF7] text-[#202522]"
-                              : isPending
-                                ? "border border-[#EADCC2] bg-[#F7F1E5] text-[#202522]"
-                                : m.sender === "ai_auto"
-                                  ? "border border-[#D5E1EA] bg-[#ECF1F5] text-[#202522]"
-                                  : "bg-[#E7EDE8] border border-[#CDD9CF] text-[#202522]"
-                          }`}
-                        >
+                        <p className="mt-1.5 text-[14px] leading-relaxed text-[#292824]">
                           {m.body}
-                        </div>
-                      </div>
+                        </p>
+                      </article>
                     );
                   })}
               </div>
 
-              {/* Bottom: Negotiation Review Panel OR Manual Reply */}
-              <div className="border-t border-[#E2E6E1] bg-[#FAFAF7] p-4 space-y-3">
+              {/* Footer: "Your next move." Review Panel OR Manual Reply */}
+              <div className="border-t border-[#DED8CD] bg-[#F7F4ED]/80 p-4 space-y-3">
                 {feedback && (
-                  <div className="rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] px-3 py-2 text-xs text-[#202522]">
+                  <div className="rounded-[7px] border border-[#DED8CD] bg-[#FFFDF9] px-3 py-2 text-xs text-[#292824]">
                     {feedback}
                   </div>
                 )}
 
                 {pendingDraft ? (
-                  <div className="rounded-xl border border-[#EADCC2] bg-[#FFFFFF] p-4 space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="rounded-[10px] border border-[#D8BEC3] bg-[#FFFDF9] p-4 space-y-3.5">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#DED8CD] pb-2.5">
                       <div>
-                        <p className="text-sm font-semibold text-[#202522]">
-                          Negotiation review required
-                        </p>
-                        {pendingDraft.strategyNotes && (
-                          <p className="mt-0.5 text-xs text-[#7C5D26]">
-                            {pendingDraft.strategyNotes}
-                          </p>
-                        )}
+                        <SectionLabel>Commercial review</SectionLabel>
+                        <h3 className="mt-0.5 font-editorial text-[20px] text-[#292824]">
+                          Your next move.
+                        </h3>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => {
@@ -487,7 +480,7 @@ export function InboxView({
                             setCopied(true);
                             setTimeout(() => setCopied(false), 1500);
                           }}
-                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#E2E6E1] px-2.5 text-xs text-[#68716B] hover:text-[#202522]"
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-[6px] border border-[#DED8CD] px-2.5 text-xs text-[#77736C] hover:text-[#292824]"
                         >
                           <Copy className="h-3.5 w-3.5" />
                           {copied ? "Copied" : "Copy"}
@@ -495,18 +488,18 @@ export function InboxView({
                         <button
                           type="button"
                           onClick={() => setIsEditingDraft((v) => !v)}
-                          className="min-h-[34px] rounded-lg border border-[#E2E6E1] px-2.5 text-xs font-medium text-[#202522] hover:bg-[#F0E9DE]"
+                          className="min-h-[34px] rounded-[6px] border border-[#DED8CD] px-2.5 text-xs font-medium text-[#292824] hover:bg-[#EAE4D8]/60"
                         >
-                          {isEditingDraft ? "Done editing" : "Edit Draft"}
+                          {isEditingDraft ? "Done editing" : "Edit response"}
                         </button>
                       </div>
                     </div>
 
-                    {/* Concise Commercial Comparison */}
-                    <div className="grid grid-cols-3 gap-2 rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-2.5 text-xs">
+                    {/* Offer vs Quotation vs Private Floor */}
+                    <div className="grid grid-cols-3 gap-3 border-b border-[#DED8CD] pb-3 text-xs">
                       <div>
-                        <p className="text-[#68716B]">Brand offer</p>
-                        <p className="font-semibold text-[#202522]">
+                        <p className="text-[#77736C]">Brand offer</p>
+                        <p className="mt-0.5 font-editorial text-[18px] text-[#292824]">
                           {formatMoney(
                             selectedThread.proposedBudget,
                             selectedThread.currency
@@ -514,8 +507,8 @@ export function InboxView({
                         </p>
                       </div>
                       <div>
-                        <p className="text-[#68716B]">Target quote</p>
-                        <p className="font-semibold text-[#365B4D]">
+                        <p className="text-[#77736C]">Suggested quotation</p>
+                        <p className="mt-0.5 font-editorial text-[18px] text-[#843C48]">
                           {formatMoney(
                             selectedThread.quotedTotal,
                             selectedThread.currency
@@ -523,10 +516,10 @@ export function InboxView({
                         </p>
                       </div>
                       <div>
-                        <p className="text-[#68716B]">
-                          Private minimum (creator only)
+                        <p className="text-[#73521D]">
+                          Private minimum (only you)
                         </p>
-                        <p className="font-semibold text-[#7C5D26]">
+                        <p className="mt-0.5 font-editorial text-[18px] text-[#73521D]">
                           {formatMoney(
                             selectedThread.floorTotal,
                             selectedThread.currency
@@ -535,49 +528,58 @@ export function InboxView({
                       </div>
                     </div>
 
+                    {pendingDraft.strategyNotes && (
+                      <p className="text-[13px] leading-relaxed text-[#73521D] bg-[#F5EEE2] border border-[#E4D5BC] rounded-[7px] px-3 py-2">
+                        {pendingDraft.strategyNotes}
+                      </p>
+                    )}
+
                     {isEditingDraft ? (
                       <textarea
                         rows={4}
                         value={draftEdit}
                         onChange={(e) => setDraftEdit(e.target.value)}
-                        className="w-full rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] p-3 text-sm text-[#202522]"
+                        className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] p-3 text-[14px] text-[#292824]"
                       />
                     ) : (
-                      <div className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3 text-sm leading-relaxed text-[#202522]">
+                      <div className="rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED]/70 p-3.5 text-[14px] leading-relaxed text-[#292824]">
                         {draftEdit}
                       </div>
                     )}
 
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <input
-                        type="text"
-                        value={guidance}
-                        onChange={(e) => setGuidance(e.target.value)}
-                        placeholder="Optional instruction (e.g. Counter at ₹35,000 without usage)"
-                        className="flex-1 rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] px-3 py-2 text-xs text-[#202522] placeholder:text-[#68716B]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleAction("regenerate")}
-                        disabled={busy !== null}
-                        className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#202522] hover:bg-[#F0E9DE] disabled:opacity-50"
-                      >
-                        <RefreshCw
-                          className={`h-3.5 w-3.5 ${
-                            busy === "regenerate" ? "animate-spin" : ""
-                          }`}
+                    <div className="space-y-2.5">
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <input
+                          type="text"
+                          value={guidance}
+                          onChange={(e) => setGuidance(e.target.value)}
+                          placeholder="Adjust draft (e.g. Offer organic-only scope or adjust quotation)"
+                          className="min-w-0 flex-1 rounded-[7px] border border-[#DED8CD] bg-[#FFFDF9] px-3 py-2 text-[13px] text-[#292824] placeholder:text-[#77736C]"
                         />
-                        Regenerate
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAction("approve")}
-                        disabled={busy !== null || !draftEdit.trim()}
-                        className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-[#365B4D] px-4 py-2 text-xs font-medium text-white hover:bg-[#29483C] disabled:opacity-50"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        {busy === "approve" ? "Sending..." : "Approve and Send"}
-                      </button>
+                        <StudioButton
+                          variant="secondary"
+                          onClick={() => handleAction("regenerate")}
+                          disabled={busy !== null}
+                          className="shrink-0 whitespace-nowrap"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${
+                              busy === "regenerate" ? "animate-spin" : ""
+                            }`}
+                          />
+                          Redraft
+                        </StudioButton>
+                      </div>
+                      <div className="flex items-center justify-end pt-1">
+                        <StudioButton
+                          onClick={() => handleAction("approve")}
+                          disabled={busy !== null || !draftEdit.trim()}
+                          className="w-full sm:w-auto shrink-0 whitespace-nowrap"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {busy === "approve" ? "Sending..." : "Approve & Send"}
+                        </StudioButton>
+                      </div>
                     </div>
                   </div>
                 ) : (
@@ -591,18 +593,16 @@ export function InboxView({
                           handleAction("manual_reply");
                         }
                       }}
-                      placeholder="Write a manual reply..."
-                      className="flex-1 rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] px-3 py-2.5 text-sm text-[#202522] placeholder:text-[#68716B]"
+                      placeholder="Write a personal response..."
+                      className="flex-1 rounded-[7px] border border-[#DED8CD] bg-[#FFFDF9] px-3.5 py-2.5 text-[14px] text-[#292824] placeholder:text-[#77736C]"
                     />
-                    <button
-                      type="button"
+                    <StudioButton
                       onClick={() => handleAction("manual_reply")}
                       disabled={busy !== null || !manualText.trim()}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[#365B4D] px-4 py-2 text-sm font-medium text-white hover:bg-[#29483C] disabled:opacity-50"
                     >
                       <Send className="h-4 w-4" />
                       Send
-                    </button>
+                    </StudioButton>
                   </div>
                 )}
               </div>
@@ -610,84 +610,147 @@ export function InboxView({
           )}
         </section>
 
-        {/* Collapsible Deal Details Panel */}
+        {/* Contextual Commercial Details Panel (Progressive Disclosure) */}
         {showDetails && selectedThread && (
-          <aside className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-4 space-y-4 lg:col-span-3 lg:h-[calc(100vh-13.5rem)] lg:overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-[#E2E6E1] pb-2.5">
-              <h3 className="text-[14px] font-semibold text-[#202522]">
-                Collaboration details
-              </h3>
-              <span
-                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${STAGE_META[selectedThread.stage].badgeClass}`}
-              >
-                {STAGE_META[selectedThread.stage].label}
-              </span>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div>
-                <p className="text-[#68716B]">Requested deliverables</p>
-                {selectedThread.deliverables.length > 0 ? (
-                  <ul className="mt-1 space-y-1 text-[#202522]">
-                    {selectedThread.deliverables.map((d) => (
-                      <li key={d} className="rounded-md bg-[#FAFAF7] border border-[#E2E6E1] px-2.5 py-1">
-                        {d}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="mt-1 text-[#68716B]">Not specified yet</p>
-                )}
-              </div>
-
-              <DetailRow
-                label="Usage rights"
-                value={selectedThread.usageRightsRequested || "Not specified"}
-              />
-              <DetailRow
-                label="Exclusivity"
-                value={selectedThread.exclusivityRequested || "None"}
-              />
-              <DetailRow
-                label="Timeline"
-                value={selectedThread.timeline || "Not specified"}
-              />
-              <DetailRow
-                label="Payment terms"
-                value={selectedThread.paymentTerms || profile.paymentTerms}
-              />
-
-              {selectedThread.missingRequirements.length > 0 && (
-                <div className="rounded-lg border border-[#EADCC2] bg-[#F7F1E5] p-2.5">
-                  <p className="font-medium text-[#7C5D26]">
-                    Missing information
-                  </p>
-                  <p className="mt-1 text-[#202522]">
-                    {selectedThread.missingRequirements.join(", ")}
-                  </p>
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => onOpenDeal(selectedThread.id)}
-                className="min-h-[40px] w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-xs font-medium text-[#202522] hover:bg-[#F0E9DE]"
-              >
-                Open full collaboration view
-              </button>
-            </div>
+          <aside className="hidden xl:block rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-5 space-y-4 xl:col-span-3 xl:max-h-[760px] xl:overflow-y-auto">
+            <CommercialDetailsBody
+              thread={selectedThread}
+              profile={profile}
+              onOpenDeal={() => onOpenDeal(selectedThread.id)}
+            />
           </aside>
         )}
       </div>
+
+      {/* Responsive Commercial Details Drawer (< xl) */}
+      {mobileDrawerOpen && selectedThread && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex flex-col justify-end bg-[#292824]/35 xl:hidden"
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <div
+            className="max-h-[80vh] overflow-y-auto rounded-t-[14px] border-t border-[#DED8CD] bg-[#FFFDF9] p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#DED8CD] pb-2">
+              <SectionLabel>Commercial details</SectionLabel>
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                className="text-xs font-medium text-[#843C48]"
+              >
+                Close
+              </button>
+            </div>
+            <CommercialDetailsBody
+              thread={selectedThread}
+              profile={profile}
+              onOpenDeal={() => {
+                setMobileDrawerOpen(false);
+                onOpenDeal(selectedThread.id);
+              }}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function DetailRow({ label, value }: { label: string; value: string }) {
+function CommercialDetailsBody({
+  thread,
+  profile,
+  onOpenDeal,
+}: {
+  thread: ThreadWithMessages;
+  profile: CreatorProfile;
+  onOpenDeal: () => void;
+}) {
+  const stage = STAGE_META[thread.stage];
   return (
-    <div className="border-t border-[#E2E6E1] pt-2">
-      <p className="text-[#68716B]">{label}</p>
-      <p className="mt-0.5 font-medium text-[#202522]">{value}</p>
+    <div className="space-y-4 text-[13px]">
+      <div className="flex items-center justify-between border-b border-[#DED8CD] pb-3">
+        <SectionLabel>Commercial brief</SectionLabel>
+        <span
+          className={`rounded-[6px] border px-2 py-0.5 text-[11px] font-medium ${stage.badgeClass}`}
+        >
+          {stage.label}
+        </span>
+      </div>
+
+      <div>
+        <p className="text-[12px] text-[#77736C]">Requested deliverables</p>
+        {thread.deliverables.length > 0 ? (
+          <ul className="mt-1.5 space-y-1 text-[#292824]">
+            {thread.deliverables.map((d) => (
+              <li
+                key={d}
+                className="border-l-2 border-[#DED8CD] pl-2.5 text-[13px]"
+              >
+                {d}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-1 text-[#77736C]">Pending qualification</p>
+        )}
+      </div>
+
+      <div className="border-t border-[#DED8CD] pt-3">
+        <p className="text-[12px] text-[#77736C]">Usage rights</p>
+        <p className="mt-0.5 font-medium text-[#292824]">
+          {thread.usageRightsRequested || "Not specified"}
+        </p>
+      </div>
+
+      <div className="border-t border-[#DED8CD] pt-3">
+        <p className="text-[12px] text-[#77736C]">Exclusivity</p>
+        <p className="mt-0.5 font-medium text-[#292824]">
+          {thread.exclusivityRequested || "None"}
+        </p>
+      </div>
+
+      <div className="border-t border-[#DED8CD] pt-3">
+        <p className="text-[12px] text-[#77736C]">Timeline</p>
+        <p className="mt-0.5 font-medium text-[#292824]">
+          {thread.timeline || "Not specified"}
+        </p>
+      </div>
+
+      <details className="border-t border-[#DED8CD] pt-3">
+        <summary className="cursor-pointer text-[12px] font-medium text-[#77736C] hover:text-[#292824]">
+          Additional commercial terms
+        </summary>
+        <div className="mt-2.5 space-y-2 text-[12px]">
+          <p className="text-[#77736C]">
+            Payment terms:{" "}
+            <span className="text-[#292824]">
+              {thread.paymentTerms || profile.paymentTerms}
+            </span>
+          </p>
+          {thread.contactEmail && (
+            <p className="text-[#77736C]">
+              Contact:{" "}
+              <span className="text-[#292824]">{thread.contactEmail}</span>
+            </p>
+          )}
+        </div>
+      </details>
+
+      {thread.missingRequirements.length > 0 && (
+        <div className="rounded-[7px] border border-[#E4D5BC] bg-[#F5EEE2] p-3 text-[12px]">
+          <p className="font-medium text-[#73521D]">Missing requirements</p>
+          <p className="mt-1 text-[#292824]">
+            {thread.missingRequirements.join(", ")}
+          </p>
+        </div>
+      )}
+
+      <StudioButton variant="secondary" onClick={onOpenDeal} className="w-full">
+        Open collaboration dossier
+      </StudioButton>
     </div>
   );
 }

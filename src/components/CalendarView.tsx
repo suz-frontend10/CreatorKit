@@ -3,17 +3,16 @@
 import { useMemo, useState } from "react";
 import {
   Bell,
-  Calendar as CalendarIcon,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Circle,
   ExternalLink,
-  List,
   Plus,
   Trash2,
 } from "lucide-react";
 import type { DealTask, DealTaskCategory, Thread } from "@/lib/types";
+import { EditorialPageHeader, SectionLabel, StudioButton } from "./ui";
 
 interface CalendarViewProps {
   tasks: DealTask[];
@@ -26,44 +25,17 @@ interface CalendarViewProps {
 
 const CATEGORY_META: Record<
   DealTaskCategory,
-  { label: string; badgeClass: string }
+  { label: string; dotClass: string }
 > = {
-  contract: {
-    label: "Contract",
-    badgeClass: "bg-[#ECF1F5] text-[#355166] border-[#D5E1EA]",
-  },
-  brief: {
-    label: "Brief / Product",
-    badgeClass: "bg-[#F0E9DE] text-[#202522] border-[#E2E6E1]",
-  },
-  draft_due: {
-    label: "Draft submission",
-    badgeClass: "bg-[#F7F1E5] text-[#7C5D26] border-[#EADCC2]",
-  },
-  brand_review: {
-    label: "Brand review",
-    badgeClass: "bg-[#F7F1E5] text-[#7C5D26] border-[#EADCC2]",
-  },
-  post_live: {
-    label: "Posting date",
-    badgeClass: "bg-[#E7EDE8] text-[#365B4D] border-[#CDD9CF]",
-  },
-  invoice: {
-    label: "Invoice",
-    badgeClass: "bg-[#ECF1F5] text-[#355166] border-[#D5E1EA]",
-  },
-  payment: {
-    label: "Payment due",
-    badgeClass: "bg-[#E8F1EB] text-[#2E573D] border-[#C9DEC9]",
-  },
-  rights_end: {
-    label: "Rights / Exclusivity end",
-    badgeClass: "bg-[#F0E9DE] text-[#202522] border-[#E2E6E1]",
-  },
-  custom: {
-    label: "Task",
-    badgeClass: "bg-[#FAFAF7] text-[#68716B] border-[#E2E6E1]",
-  },
+  contract: { label: "Contract", dotClass: "bg-[#526D80]" },
+  brief: { label: "Brief / Product", dotClass: "bg-[#727D64]" },
+  draft_due: { label: "Draft submission", dotClass: "bg-[#9A712F]" },
+  brand_review: { label: "Brand review", dotClass: "bg-[#727D64]" },
+  post_live: { label: "Publishing date", dotClass: "bg-[#843C48]" },
+  invoice: { label: "Invoice", dotClass: "bg-[#526D80]" },
+  payment: { label: "Payment deadline", dotClass: "bg-[#527052]" },
+  rights_end: { label: "Usage-rights expiration", dotClass: "bg-[#77736C]" },
+  custom: { label: "Task", dotClass: "bg-[#77736C]" },
 };
 
 export function CalendarView({
@@ -83,7 +55,6 @@ export function CalendarView({
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
   });
-  const [viewMode, setViewMode] = useState<"calendar" | "agenda">("calendar");
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<
     "open" | "urgent" | "completed" | "all"
@@ -103,21 +74,6 @@ export function CalendarView({
   });
   const [reminderNotice, setReminderNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const counts = useMemo(() => {
-    const open = tasks.filter((t) => !t.completed);
-    const overdue = open.filter((t) => t.dueDate && t.dueDate < todayIso);
-    const dueSoon = open.filter(
-      (t) => t.dueDate && t.dueDate >= todayIso && t.dueDate <= soonCutoff
-    );
-    const completed = tasks.filter((t) => t.completed);
-    return {
-      open: open.length,
-      overdue: overdue.length,
-      dueSoon: dueSoon.length,
-      completed: completed.length,
-    };
-  }, [tasks, todayIso, soonCutoff]);
 
   const calendarDays = useMemo(() => {
     const year = monthCursor.getFullYear();
@@ -256,276 +212,178 @@ export function CalendarView({
   });
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-[28px] font-semibold tracking-tight text-[#202522]">
-            Calendar &amp; Checklist
-          </h1>
-          <p className="text-sm text-[#68716B]">
-            Confirmed deadlines and planning tasks across collaborations ({timezone}).
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] p-1">
-            <button
-              type="button"
-              onClick={() => setViewMode("calendar")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
-                viewMode === "calendar"
-                  ? "bg-[#E7EDE8] text-[#365B4D]"
-                  : "text-[#68716B]"
-              }`}
-            >
-              <CalendarIcon className="h-3.5 w-3.5" />
-              Month
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("agenda")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
-                viewMode === "agenda"
-                  ? "bg-[#E7EDE8] text-[#365B4D]"
-                  : "text-[#68716B]"
-              }`}
-            >
-              <List className="h-3.5 w-3.5" />
-              Agenda
-            </button>
-          </div>
-
-          <button
-            type="button"
+    <div className="space-y-8">
+      <EditorialPageHeader
+        eyebrow="Creative planning journal"
+        title="Calendar"
+        subtitle={`Confirmed submission dates, publishing schedules, payment deadlines, and usage-rights expirations (${timezone}).`}
+        action={
+          <StudioButton
+            variant="secondary"
             disabled={busy}
             onClick={sendDeadlineReminders}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#202522] hover:bg-[#F0E9DE]"
           >
-            <Bell className="h-3.5 w-3.5 text-[#365B4D]" />
-            {telegramConfigured ? "Send Telegram reminders" : "Reminder check"}
-          </button>
-        </div>
-      </div>
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-4">
-          <p className="text-xs text-[#68716B]">Upcoming &amp; open</p>
-          <p className="mt-1 text-[26px] font-semibold text-[#202522]">
-            {counts.open}
-          </p>
-        </div>
-        <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-4">
-          <p className="text-xs text-[#68716B]">Due soon (3 days)</p>
-          <p className="mt-1 text-[26px] font-semibold text-[#7C5D26]">
-            {counts.dueSoon}
-          </p>
-        </div>
-        <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-4">
-          <p className="text-xs text-[#68716B]">Overdue</p>
-          <p className="mt-1 text-[26px] font-semibold text-[#8C3B3B]">
-            {counts.overdue}
-          </p>
-        </div>
-        <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-4">
-          <p className="text-xs text-[#68716B]">Completed</p>
-          <p className="mt-1 text-[26px] font-semibold text-[#477A59]">
-            {counts.completed}
-          </p>
-        </div>
-      </div>
+            <Bell className="h-4 w-4 text-[#843C48]" />
+            {telegramConfigured ? "Send reminders" : "Check reminders"}
+          </StudioButton>
+        }
+      />
 
       {reminderNotice && (
-        <div className="rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] px-4 py-2.5 text-xs text-[#202522]">
+        <div className="rounded-[7px] border border-[#DED8CD] bg-[#FFFDF9] px-4 py-2.5 text-xs text-[#292824]">
           {reminderNotice}
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Left: Month Calendar or Agenda */}
-        <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 lg:col-span-7 space-y-4">
-          {viewMode === "calendar" ? (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-[16px] font-semibold text-[#202522]">
-                    {monthLabel}
-                  </h2>
-                  {selectedDate && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedDate(null)}
-                      className="rounded-md border border-[#CDD9CF] bg-[#E7EDE8] px-2 py-0.5 text-xs font-medium text-[#365B4D]"
-                    >
-                      {selectedDate} ✕
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-label="Previous month"
-                    onClick={() =>
-                      setMonthCursor(
-                        new Date(
-                          monthCursor.getFullYear(),
-                          monthCursor.getMonth() - 1,
-                          1
-                        )
-                      )
-                    }
-                    className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-1.5 text-[#202522] hover:bg-[#F0E9DE]"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = new Date();
-                      setMonthCursor(new Date(d.getFullYear(), d.getMonth(), 1));
-                      setSelectedDate(null);
-                    }}
-                    className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-2.5 py-1 text-xs font-medium text-[#202522] hover:bg-[#F0E9DE]"
-                  >
-                    Today
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Next month"
-                    onClick={() =>
-                      setMonthCursor(
-                        new Date(
-                          monthCursor.getFullYear(),
-                          monthCursor.getMonth() + 1,
-                          1
-                        )
-                      )
-                    }
-                    className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-1.5 text-[#202522] hover:bg-[#F0E9DE]"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-7 gap-1 text-center text-xs font-medium text-[#68716B]">
-                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-                  <div key={d} className="py-1">
-                    {d}
-                  </div>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-7 gap-1.5">
-                {calendarDays.map((cell, idx) => {
-                  if (!cell.iso) {
-                    return (
-                      <div
-                        key={`empty-${idx}`}
-                        className="min-h-[78px] rounded-lg border border-[#E2E6E1]/40 bg-[#FAFAF7]/50"
-                      />
-                    );
-                  }
-                  const dayTasks = tasksByDate.get(cell.iso) ?? [];
-                  const isToday = cell.iso === todayIso;
-                  const isSelected = cell.iso === selectedDate;
-                  return (
-                    <button
-                      key={cell.iso}
-                      type="button"
-                      onClick={() =>
-                        setSelectedDate(isSelected ? null : cell.iso)
-                      }
-                      className={`flex min-h-[78px] flex-col items-start rounded-lg border p-1.5 text-left transition-colors ${
-                        isSelected
-                          ? "border-[#365B4D] bg-[#E7EDE8]/70"
-                          : isToday
-                            ? "border-[#627C91] bg-[#ECF1F5]/50"
-                            : "border-[#E2E6E1] bg-[#FAFAF7] hover:bg-[#F0E9DE]/40"
-                      }`}
-                    >
-                      <span
-                        className={`text-xs font-medium ${
-                          isToday ? "text-[#355166]" : "text-[#68716B]"
-                        }`}
-                      >
-                        {cell.day}
-                      </span>
-                      <div className="mt-1 w-full space-y-1 overflow-hidden">
-                        {dayTasks.slice(0, 2).map((t) => (
-                          <div
-                            key={t.id}
-                            className={`truncate rounded border px-1 py-0.5 text-[10px] ${
-                              t.completed
-                                ? "border-[#E2E6E1] bg-[#FFFFFF] text-[#68716B] line-through"
-                                : CATEGORY_META[t.category].badgeClass
-                            }`}
-                          >
-                            {t.brandName}: {t.title}
-                          </div>
-                        ))}
-                        {dayTasks.length > 2 && (
-                          <p className="text-[10px] text-[#68716B]">
-                            +{dayTasks.length - 2} more
-                          </p>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          ) : (
-            <div className="space-y-3">
-              <h2 className="text-[16px] font-semibold text-[#202522]">
-                Chronological agenda
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+        {/* Monthly Planner (Hidden on narrow screens in favor of clean mobile agenda) */}
+        <section className="hidden rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-5 md:block lg:col-span-7 space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <h2 className="font-editorial text-[22px] text-[#292824]">
+                {monthLabel}
               </h2>
-              {tasks.filter((t) => !t.completed && t.dueDate).length === 0 ? (
-                <p className="text-sm text-[#68716B]">
-                  No dated deliverables scheduled yet.
-                </p>
-              ) : (
-                tasks
-                  .filter((t) => !t.completed && t.dueDate)
-                  .map((t) => (
-                    <div
-                      key={t.id}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3.5 py-2.5"
-                    >
-                      <div>
-                        <p className="text-sm font-medium text-[#202522]">
-                          {t.brandName} — {t.title}
-                        </p>
-                        <p className="text-xs text-[#68716B]">
-                          {CATEGORY_META[t.category].label} ·{" "}
-                          {t.isContractual
-                            ? "Confirmed deadline"
-                            : "Planning target"}
-                        </p>
-                      </div>
-                      <span className="text-xs font-medium text-[#202522]">
-                        {t.dueDate}
-                      </span>
-                    </div>
-                  ))
+              {selectedDate && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(null)}
+                  className="rounded-[6px] bg-[#EADADD] px-2 py-0.5 text-xs font-medium text-[#6B303A]"
+                >
+                  {selectedDate} ✕
+                </button>
               )}
             </div>
-          )}
-        </div>
 
-        {/* Right: Checklist + Add Task */}
-        <div className="space-y-4 lg:col-span-5">
-          <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-[16px] font-semibold text-[#202522]">
-                Deliverable checklist
-              </h2>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label="Previous month"
+                onClick={() =>
+                  setMonthCursor(
+                    new Date(
+                      monthCursor.getFullYear(),
+                      monthCursor.getMonth() - 1,
+                      1
+                    )
+                  )
+                }
+                className="rounded-[6px] border border-[#DED8CD] bg-[#F7F4ED] p-1.5 text-[#292824] hover:bg-[#EAE4D8]"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const d = new Date();
+                  setMonthCursor(new Date(d.getFullYear(), d.getMonth(), 1));
+                  setSelectedDate(null);
+                }}
+                className="rounded-[6px] border border-[#DED8CD] bg-[#F7F4ED] px-2.5 py-1 text-xs font-medium text-[#292824] hover:bg-[#EAE4D8]"
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                aria-label="Next month"
+                onClick={() =>
+                  setMonthCursor(
+                    new Date(
+                      monthCursor.getFullYear(),
+                      monthCursor.getMonth() + 1,
+                      1
+                    )
+                  )
+                }
+                className="rounded-[6px] border border-[#DED8CD] bg-[#F7F4ED] p-1.5 text-[#292824] hover:bg-[#EAE4D8]"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium uppercase tracking-[0.08em] text-[#77736C]">
+            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+              <div key={d} className="py-1">
+                {d}
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 gap-1.5">
+            {calendarDays.map((cell, idx) => {
+              if (!cell.iso) {
+                return (
+                  <div
+                    key={`empty-${idx}`}
+                    className="min-h-[82px] rounded-[7px] bg-[#F7F4ED]/45"
+                  />
+                );
+              }
+              const dayTasks = tasksByDate.get(cell.iso) ?? [];
+              const isToday = cell.iso === todayIso;
+              const isSelected = cell.iso === selectedDate;
+              return (
+                <button
+                  key={cell.iso}
+                  type="button"
+                  onClick={() =>
+                    setSelectedDate(isSelected ? null : cell.iso)
+                  }
+                  className={`flex min-h-[82px] flex-col items-start rounded-[7px] border p-2 text-left transition-colors ${
+                    isSelected
+                      ? "border-[#843C48] bg-[#EADADD]/35"
+                      : isToday
+                        ? "border-[#843C48] bg-[#FFFDF9]"
+                        : "border-[#DED8CD]/75 bg-[#F7F4ED]/60 hover:bg-[#EAE4D8]/45"
+                  }`}
+                >
+                  <span
+                    className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-medium ${
+                      isToday
+                        ? "bg-[#843C48] text-[#FFFDF9]"
+                        : "text-[#77736C]"
+                    }`}
+                  >
+                    {cell.day}
+                  </span>
+                  <div className="mt-1.5 w-full space-y-1 overflow-hidden">
+                    {dayTasks.slice(0, 2).map((t) => (
+                      <div
+                        key={t.id}
+                        className={`flex items-center gap-1.5 truncate text-[10px] ${
+                          t.completed
+                            ? "text-[#77736C] line-through"
+                            : "text-[#292824]"
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${CATEGORY_META[t.category].dotClass}`}
+                        />
+                        <span className="truncate">{t.brandName}</span>
+                      </div>
+                    ))}
+                    {dayTasks.length > 2 && (
+                      <p className="text-[10px] text-[#77736C]">
+                        +{dayTasks.length - 2}
+                      </p>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Agenda & Deliverable Checklist */}
+        <div className="space-y-6 lg:col-span-5">
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DED8CD] pb-2">
+              <SectionLabel>Agenda &amp; checklist</SectionLabel>
               <select
                 value={threadFilter}
                 onChange={(e) => setThreadFilter(e.target.value)}
-                aria-label="Filter tasks by brand"
-                className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-2.5 py-1.5 text-xs text-[#202522]"
+                aria-label="Filter by collaboration"
+                className="rounded-[6px] border border-[#DED8CD] bg-[#FFFDF9] px-2.5 py-1 text-xs text-[#292824]"
               >
                 <option value="all">All collaborations</option>
                 {dealThreads.map((t) => (
@@ -539,7 +397,7 @@ export function CalendarView({
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  { id: "open", label: "Open" },
+                  { id: "open", label: "Upcoming" },
                   { id: "urgent", label: "Due soon & overdue" },
                   { id: "completed", label: "Completed" },
                   { id: "all", label: "All" },
@@ -549,10 +407,10 @@ export function CalendarView({
                   key={tab.id}
                   type="button"
                   onClick={() => setStatusFilter(tab.id)}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                  className={`rounded-[6px] px-2.5 py-1 text-[12px] font-medium ${
                     statusFilter === tab.id
-                      ? "border-[#CDD9CF] bg-[#E7EDE8] text-[#365B4D]"
-                      : "border-[#E2E6E1] bg-[#FAFAF7] text-[#68716B]"
+                      ? "bg-[#EADADD] text-[#6B303A]"
+                      : "border border-[#DED8CD] bg-[#FFFDF9] text-[#77736C]"
                   }`}
                 >
                   {tab.label}
@@ -563,16 +421,16 @@ export function CalendarView({
                 <button
                   type="button"
                   onClick={generateChecklistForSelected}
-                  className="ml-auto rounded-lg border border-[#CDD9CF] bg-[#E7EDE8] px-2.5 py-1 text-xs font-medium text-[#365B4D]"
+                  className="ml-auto text-[12px] font-medium text-[#843C48] hover:underline"
                 >
                   + Generate checklist
                 </button>
               )}
             </div>
 
-            <div className="space-y-2">
+            <div className="divide-y divide-[#DED8CD] border-t border-b border-[#DED8CD]">
               {filteredTasks.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-[#E2E6E1] p-5 text-center text-xs text-[#68716B]">
+                <p className="py-8 text-center text-xs text-[#77736C]">
                   No tasks match this filter.
                 </p>
               ) : (
@@ -581,83 +439,75 @@ export function CalendarView({
                     !task.completed && task.dueDate && task.dueDate < todayIso;
                   const meta = CATEGORY_META[task.category];
                   return (
-                    <div
-                      key={task.id}
-                      className={`rounded-lg border p-3 ${
-                        task.completed
-                          ? "border-[#E2E6E1] bg-[#FAFAF7] opacity-75"
-                          : isOverdue
-                            ? "border-[#EBD2D2] bg-[#F9ECEC]/60"
-                            : "border-[#E2E6E1] bg-[#FAFAF7]"
-                      }`}
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <button
-                          type="button"
-                          aria-label={`Toggle ${task.title}`}
-                          onClick={() => toggleTask(task)}
-                          className="mt-0.5 shrink-0 text-[#68716B] hover:text-[#477A59]"
-                        >
-                          {task.completed ? (
-                            <CheckCircle2 className="h-4 w-4 text-[#477A59]" />
-                          ) : (
-                            <Circle className="h-4 w-4" />
-                          )}
-                        </button>
+                    <div key={task.id} className="flex items-start gap-3 py-3">
+                      <button
+                        type="button"
+                        aria-label={`Toggle ${task.title}`}
+                        onClick={() => toggleTask(task)}
+                        className="mt-0.5 shrink-0 text-[#77736C] hover:text-[#527052]"
+                      >
+                        {task.completed ? (
+                          <CheckCircle2 className="h-4 w-4 text-[#527052]" />
+                        ) : (
+                          <Circle className="h-4 w-4" />
+                        )}
+                      </button>
 
-                        <div className="min-w-0 flex-1 space-y-1.5">
-                          <div className="flex items-start justify-between gap-2">
-                            <p
-                              className={`text-xs font-medium ${
-                                task.completed
-                                  ? "line-through text-[#68716B]"
-                                  : "text-[#202522]"
-                              }`}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <p
+                            className={`text-[13px] font-medium ${
+                              task.completed
+                                ? "line-through text-[#77736C]"
+                                : "text-[#292824]"
+                            }`}
+                          >
+                            {task.title}
+                          </p>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onOpenThread(task.threadId)}
+                              title="Open conversation"
+                              className="rounded p-1 text-[#77736C] hover:text-[#292824]"
                             >
-                              {task.title}
-                            </p>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => onOpenThread(task.threadId)}
-                                title="Open brand conversation"
-                                className="rounded p-1 text-[#68716B] hover:bg-[#FFFFFF] hover:text-[#202522]"
-                              >
-                                <ExternalLink className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => deleteTask(task.id)}
-                                title="Delete task"
-                                className="rounded p-1 text-[#68716B] hover:bg-[#FFFFFF] hover:text-[#8C3B3B]"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteTask(task.id)}
+                              title="Delete"
+                              className="rounded p-1 text-[#77736C] hover:text-[#A33F42]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           </div>
+                        </div>
 
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                            <span className="font-medium text-[#202522]">
-                              {task.brandName}
-                            </span>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#77736C]">
+                          <span className="font-medium text-[#292824]">
+                            {task.brandName}
+                          </span>
+                          <span className="inline-flex items-center gap-1">
                             <span
-                              className={`rounded-md border px-2 py-0.5 ${meta.badgeClass}`}
-                            >
-                              {meta.label}
-                            </span>
-                            <span className="text-[#68716B]">
-                              {task.isContractual ? "Confirmed" : "Planning"}
-                            </span>
-                            <input
-                              type="date"
-                              aria-label={`Due date for ${task.title}`}
-                              value={task.dueDate ?? ""}
-                              onChange={(e) =>
-                                updateDueDate(task.id, e.target.value)
-                              }
-                              className="rounded border border-[#E2E6E1] bg-[#FFFFFF] px-1.5 py-0.5 text-[11px] text-[#202522]"
+                              className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`}
                             />
-                          </div>
+                            {meta.label}
+                          </span>
+                          {isOverdue && (
+                            <span className="font-medium text-[#A33F42]">
+                              Overdue
+                            </span>
+                          )}
+                          <input
+                            type="date"
+                            aria-label={`Due date for ${task.title}`}
+                            value={task.dueDate ?? ""}
+                            onChange={(e) =>
+                              updateDueDate(task.id, e.target.value)
+                            }
+                            className="rounded border border-[#DED8CD] bg-[#FFFDF9] px-1.5 py-0.5 text-[11px] text-[#292824]"
+                          />
                         </div>
                       </div>
                     </div>
@@ -669,18 +519,16 @@ export function CalendarView({
 
           <form
             onSubmit={addTask}
-            className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 space-y-3 text-xs"
+            className="rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-5 space-y-3 text-xs"
           >
-            <p className="text-[14px] font-semibold text-[#202522]">
-              Add deliverable or deadline
-            </p>
+            <SectionLabel>Schedule task or deadline</SectionLabel>
             <div className="grid grid-cols-2 gap-2">
               <select
                 value={newTask.threadId}
                 onChange={(e) =>
                   setNewTask({ ...newTask, threadId: e.target.value })
                 }
-                className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-2.5 py-2 text-[#202522]"
+                className="rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-2.5 py-2 text-[#292824]"
               >
                 {dealThreads.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -696,7 +544,7 @@ export function CalendarView({
                     category: e.target.value as DealTaskCategory,
                   })
                 }
-                className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-2.5 py-2 text-[#202522]"
+                className="rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-2.5 py-2 text-[#292824]"
               >
                 {Object.entries(CATEGORY_META).map(([k, v]) => (
                   <option key={k} value={k}>
@@ -707,12 +555,12 @@ export function CalendarView({
             </div>
             <div className="grid grid-cols-3 gap-2">
               <input
-                placeholder="Task title (e.g. Submit draft Reel)"
+                placeholder="Task title"
                 value={newTask.title}
                 onChange={(e) =>
                   setNewTask({ ...newTask, title: e.target.value })
                 }
-                className="col-span-2 rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-[#202522]"
+                className="col-span-2 rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-[#292824]"
               />
               <input
                 type="date"
@@ -720,28 +568,27 @@ export function CalendarView({
                 onChange={(e) =>
                   setNewTask({ ...newTask, dueDate: e.target.value })
                 }
-                className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-2 py-2 text-[#202522]"
+                className="rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-2 py-2 text-[#292824]"
               />
             </div>
-            <label className="flex items-center gap-2 text-[#68716B]">
+            <label className="flex items-center gap-2 text-[#77736C]">
               <input
                 type="checkbox"
                 checked={newTask.isContractual}
                 onChange={(e) =>
                   setNewTask({ ...newTask, isContractual: e.target.checked })
                 }
-                className="h-4 w-4 accent-[#365B4D]"
+                className="h-4 w-4 accent-[#843C48]"
               />
               Confirmed contractual deadline
             </label>
-            <button
+            <StudioButton
               type="submit"
               disabled={busy || !newTask.title.trim() || !newTask.threadId}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#365B4D] px-4 py-2 font-medium text-white hover:bg-[#29483C] disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
-              Add task
-            </button>
+              Add to calendar
+            </StudioButton>
           </form>
         </div>
       </div>

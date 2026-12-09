@@ -2,7 +2,12 @@
 
 import { useState } from "react";
 import { FlaskConical, Play, Save, ShieldCheck } from "lucide-react";
-import type { CreatorProfile, IntegrationItemStatus, IntegrationStatus } from "@/lib/types";
+import type {
+  CreatorProfile,
+  IntegrationItemStatus,
+  IntegrationStatus,
+} from "@/lib/types";
+import { EditorialPageHeader, SectionLabel, StudioButton } from "./ui";
 
 export function AssistantSettingsView({
   profile,
@@ -28,7 +33,6 @@ export function AssistantSettingsView({
     reply: string;
     requiresApproval: boolean;
     reason: string | null;
-    provider: string;
   } | null>(null);
   const [previewing, setPreviewing] = useState(false);
 
@@ -89,7 +93,6 @@ export function AssistantSettingsView({
           reply: data.decision.suggestedReply,
           requiresApproval: data.decision.requiresApproval,
           reason: data.decision.approvalReason,
-          provider: data.decision.provider,
         });
       }
     } finally {
@@ -98,166 +101,161 @@ export function AssistantSettingsView({
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-[28px] font-semibold tracking-tight text-[#202522]">
-          Assistant Settings
-        </h1>
-        <p className="text-sm text-[#68716B]">
-          Customize your communication voice, language, category guardrails, and
-          custom prompt. Financial approval and security policies always remain
-          enforced.
-        </p>
-      </div>
+    <div className="space-y-8">
+      <EditorialPageHeader
+        eyebrow="Assistant settings"
+        title="How your assistant works"
+        subtitle="Shape your assistant's voice, preferred collaborations, and approval boundaries. Financial safety guardrails always remain enforced."
+      />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         <form
           onSubmit={save}
-          className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-6 space-y-4 lg:col-span-7 text-xs"
+          className="rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-6 space-y-6 lg:col-span-7 text-xs"
         >
           {notice && (
-            <div className="rounded-lg border border-[#C9DEC9] bg-[#E8F1EB] px-3 py-2 text-[#2E573D]">
+            <div className="rounded-[7px] border border-[#C9D8C9] bg-[#EAF0EA] px-3 py-2 text-[#3A543A]">
               {notice}
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label className="space-y-1">
-              <span className="font-medium text-[#202522]">
-                Preferred language
-              </span>
-              <select
-                value={form.preferredLanguage}
-                onChange={(e) =>
-                  setForm({ ...form, preferredLanguage: e.target.value })
-                }
-                className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-2.5 py-2 text-sm text-[#202522]"
-              >
-                <option value="English">English</option>
-                <option value="Telugu-English (Tenglish)">
-                  Telugu-English mixed
-                </option>
-                <option value="Hindi-English (Hinglish)">
-                  Hindi-English mixed
-                </option>
-              </select>
-            </label>
+          {/* Section 1 */}
+          <section className="space-y-3">
+            <h2 className="font-editorial text-[20px] text-[#292824]">
+              How should your assistant communicate?
+            </h2>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="space-y-1">
+                <span className="font-medium text-[#292824]">Language</span>
+                <select
+                  value={form.preferredLanguage}
+                  onChange={(e) =>
+                    setForm({ ...form, preferredLanguage: e.target.value })
+                  }
+                  className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-2.5 py-2 text-sm text-[#292824]"
+                >
+                  <option value="English">English</option>
+                  <option value="Telugu-English (Tenglish)">
+                    Telugu-English mixed
+                  </option>
+                  <option value="Hindi-English (Hinglish)">
+                    Hindi-English mixed
+                  </option>
+                </select>
+              </label>
 
-            <label className="space-y-1">
-              <span className="font-medium text-[#202522]">Formality</span>
-              <select
-                value={form.formality}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    formality: e.target.value as CreatorProfile["formality"],
-                  })
-                }
-                className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-2.5 py-2 text-sm text-[#202522]"
-              >
-                <option value="casual">Casual</option>
-                <option value="balanced">Balanced</option>
-                <option value="formal">Formal</option>
-              </select>
-            </label>
+              <label className="space-y-1">
+                <span className="font-medium text-[#292824]">Formality</span>
+                <select
+                  value={form.formality}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      formality: e.target.value as CreatorProfile["formality"],
+                    })
+                  }
+                  className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-2.5 py-2 text-sm text-[#292824]"
+                >
+                  <option value="casual">Casual</option>
+                  <option value="balanced">Balanced</option>
+                  <option value="formal">Formal</option>
+                </select>
+              </label>
 
-            <label className="space-y-1">
-              <span className="font-medium text-[#202522]">Greeting style</span>
-              <input
-                value={form.greetingStyle}
+              <label className="space-y-1">
+                <span className="font-medium text-[#292824]">
+                  Greeting style
+                </span>
+                <input
+                  value={form.greetingStyle}
+                  onChange={(e) =>
+                    setForm({ ...form, greetingStyle: e.target.value })
+                  }
+                  className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
+                />
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="font-medium text-[#292824]">Tone of voice</span>
+              <textarea
+                rows={2}
+                value={form.voiceTone}
                 onChange={(e) =>
-                  setForm({ ...form, greetingStyle: e.target.value })
+                  setForm({ ...form, voiceTone: e.target.value })
                 }
-                className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+                className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] p-3 text-sm text-[#292824]"
               />
             </label>
-          </div>
 
-          <label className="block space-y-1">
-            <span className="font-medium text-[#202522]">
-              Communication tone
-            </span>
-            <textarea
-              rows={2}
-              value={form.voiceTone}
-              onChange={(e) => setForm({ ...form, voiceTone: e.target.value })}
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3 text-sm text-[#202522]"
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <span className="font-medium text-[#202522]">
-              Negotiation preferences
-            </span>
-            <textarea
-              rows={2}
-              value={form.negotiationStyle}
-              onChange={(e) =>
-                setForm({ ...form, negotiationStyle: e.target.value })
-              }
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3 text-sm text-[#202522]"
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <span className="font-medium text-[#202522]">
-              Payment terms preference
-            </span>
-            <input
-              value={form.paymentTerms}
-              onChange={(e) =>
-                setForm({ ...form, paymentTerms: e.target.value })
-              }
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
-            />
-          </label>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="space-y-1">
-              <span className="font-medium text-[#202522]">
-                Preferred categories
+            <label className="block space-y-1">
+              <span className="font-medium text-[#292824]">
+                Custom instructions
               </span>
-              <input
-                value={prefCats}
-                onChange={(e) => setPrefCats(e.target.value)}
-                className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+              <textarea
+                rows={3}
+                value={form.customPrompt}
+                onChange={(e) =>
+                  setForm({ ...form, customPrompt: e.target.value })
+                }
+                placeholder="Write any personal phrasing or negotiation rules..."
+                className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] p-3 text-sm text-[#292824]"
               />
             </label>
-            <label className="space-y-1">
-              <span className="font-medium text-[#202522]">
-                Restricted categories
-              </span>
-              <input
-                value={disallowedCats}
-                onChange={(e) => setDisallowedCats(e.target.value)}
-                className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
-              />
-            </label>
-          </div>
+          </section>
 
-          <label className="block space-y-1">
-            <span className="font-medium text-[#202522]">
-              Custom communication instructions
-            </span>
-            <textarea
-              rows={3}
-              value={form.customPrompt}
-              onChange={(e) =>
-                setForm({ ...form, customPrompt: e.target.value })
-              }
-              placeholder="Add your specific wording rules or negotiation guidance..."
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3 text-sm text-[#202522]"
-            />
-          </label>
-
-          <div className="space-y-2.5 border-t border-[#E2E6E1] pt-3">
-            <p className="font-semibold text-[#202522]">
-              Automatic reply &amp; barter rules
-            </p>
+          {/* Section 2 */}
+          <section className="space-y-3 border-t border-[#DED8CD] pt-5">
+            <h2 className="font-editorial text-[20px] text-[#292824]">
+              Which collaborations do you prefer?
+            </h2>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="space-y-1">
+                <span className="font-medium text-[#292824]">
+                  Preferred categories
+                </span>
+                <input
+                  value={prefCats}
+                  onChange={(e) => setPrefCats(e.target.value)}
+                  className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium text-[#292824]">
+                  Restricted categories
+                </span>
+                <input
+                  value={disallowedCats}
+                  onChange={(e) => setDisallowedCats(e.target.value)}
+                  className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
+                />
+              </label>
+            </div>
             <label className="flex items-center justify-between gap-3">
-              <span className="text-[#202522]">
-                Auto-reply to initial brand inquiries to ask for missing scope
-                details (no quotes)
+              <span className="text-[#292824]">
+                Minimum product value for gifted-only offers ({form.currency})
+              </span>
+              <input
+                type="number"
+                min={0}
+                value={form.barterMinValue}
+                onChange={(e) =>
+                  setForm({ ...form, barterMinValue: Number(e.target.value) })
+                }
+                className="w-28 rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-2.5 py-1.5 text-right text-sm text-[#292824]"
+              />
+            </label>
+          </section>
+
+          {/* Section 3 */}
+          <section className="space-y-3 border-t border-[#DED8CD] pt-5">
+            <h2 className="font-editorial text-[20px] text-[#292824]">
+              When should your assistant ask you first?
+            </h2>
+            <label className="flex items-center justify-between gap-3">
+              <span className="text-[#292824]">
+                Send an initial qualifying reply automatically when scope or
+                budget is missing (never quotes a price)
               </span>
               <input
                 type="checkbox"
@@ -268,12 +266,13 @@ export function AssistantSettingsView({
                     autoReplyInitialQualification: e.target.checked,
                   })
                 }
-                className="h-4 w-4 accent-[#365B4D]"
+                className="h-4 w-4 accent-[#843C48]"
               />
             </label>
             <label className="flex items-center justify-between gap-3">
-              <span className="text-[#202522]">
-                Auto-reply to non-commercial follower messages (off by default)
+              <span className="text-[#292824]">
+                Reply automatically to casual follower messages (disabled by
+                default)
               </span>
               <input
                 type="checkbox"
@@ -281,102 +280,116 @@ export function AssistantSettingsView({
                 onChange={(e) =>
                   setForm({ ...form, autoReplyNonDeals: e.target.checked })
                 }
-                className="h-4 w-4 accent-[#365B4D]"
+                className="h-4 w-4 accent-[#843C48]"
               />
             </label>
-            <label className="flex items-center justify-between gap-3">
-              <span className="text-[#202522]">
-                Minimum product value for gifted-only collaborations (
-                {form.currency})
+          </section>
+
+          {/* Section 4 */}
+          <section className="space-y-3 border-t border-[#DED8CD] pt-5">
+            <h2 className="font-editorial text-[20px] text-[#292824]">
+              What should your assistant never agree to?
+            </h2>
+            <p className="text-[13px] leading-relaxed text-[#77736C]">
+              Your assistant never accepts rates, discounts, usage rights,
+              exclusivity, barter deals, or final confirmations on its own.
+            </p>
+            <label className="block space-y-1">
+              <span className="font-medium text-[#292824]">
+                Negotiation preferences
+              </span>
+              <textarea
+                rows={2}
+                value={form.negotiationStyle}
+                onChange={(e) =>
+                  setForm({ ...form, negotiationStyle: e.target.value })
+                }
+                className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] p-3 text-sm text-[#292824]"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="font-medium text-[#292824]">
+                Standard payment terms
               </span>
               <input
-                type="number"
-                min={0}
-                value={form.barterMinValue}
+                value={form.paymentTerms}
                 onChange={(e) =>
-                  setForm({ ...form, barterMinValue: Number(e.target.value) })
+                  setForm({ ...form, paymentTerms: e.target.value })
                 }
-                className="w-28 rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-2.5 py-1.5 text-right text-sm text-[#202522]"
+                className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
               />
             </label>
-          </div>
+          </section>
 
-          <button
-            type="submit"
-            disabled={saving}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[#365B4D] px-5 py-2 text-sm font-medium text-white hover:bg-[#29483C]"
-          >
+          <StudioButton type="submit" disabled={saving}>
             <Save className="h-4 w-4" />
-            {saving ? "Saving..." : "Save Assistant Settings"}
-          </button>
+            {saving ? "Saving..." : "Save assistant preferences"}
+          </StudioButton>
         </form>
 
-        {/* Conversation Preview */}
-        <div className="space-y-4 lg:col-span-5">
-          <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 space-y-3">
-            <h2 className="text-[16px] font-semibold text-[#202522]">
-              Conversation preview
-            </h2>
-            <p className="text-xs text-[#68716B]">
-              Test how your assistant responds using your current preferences
-              without creating a collaboration record.
+        {/* Right: Live Conversation Preview */}
+        <aside className="space-y-5 lg:col-span-5">
+          <div className="rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-5 space-y-3">
+            <SectionLabel>Draft preview</SectionLabel>
+            <p className="text-[13px] text-[#77736C]">
+              Preview how your preferences shape a response without altering
+              your inbox.
             </p>
             <textarea
               rows={3}
               value={previewInput}
               onChange={(e) => setPreviewInput(e.target.value)}
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3 text-sm text-[#202522]"
+              className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] p-3 text-[13px] text-[#292824]"
             />
-            <button
-              type="button"
+            <StudioButton
+              variant="secondary"
               disabled={previewing}
               onClick={runPreview}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-4 py-2 text-xs font-medium text-[#202522] hover:bg-[#F0E9DE]"
             >
-              <Play className="h-3.5 w-3.5 text-[#365B4D]" />
-              {previewing ? "Generating preview..." : "Run preview"}
-            </button>
+              <Play className="h-3.5 w-3.5 text-[#843C48]" />
+              {previewing ? "Drafting..." : "Preview response"}
+            </StudioButton>
 
             {previewResult && (
-              <div className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3.5 space-y-2 text-xs">
+              <div className="rounded-[8px] border border-[#DED8CD] bg-[#F7F4ED] p-4 space-y-2 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="font-medium text-[#202522]">
-                    Draft preview
+                  <span className="font-medium text-[#292824]">
+                    Suggested reply
                   </span>
                   <span
-                    className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                    className={`rounded-[6px] border px-2 py-0.5 text-[11px] font-medium ${
                       previewResult.requiresApproval
-                        ? "border-[#EADCC2] bg-[#F7F1E5] text-[#7C5D26]"
-                        : "border-[#C9DEC9] bg-[#E8F1EB] text-[#2E573D]"
+                        ? "border-[#D8BEC3] bg-[#EADADD] text-[#6B303A]"
+                        : "border-[#C9D8C9] bg-[#EAF0EA] text-[#3A543A]"
                     }`}
                   >
                     {previewResult.requiresApproval
-                      ? "Requires approval"
+                      ? "Held for approval"
                       : "Safe auto-reply"}
                   </span>
                 </div>
-                <p className="text-sm leading-relaxed text-[#202522]">
+                <p className="text-[14px] leading-relaxed text-[#292824]">
                   {previewResult.reply}
                 </p>
                 {previewResult.reason && (
-                  <p className="text-[#7C5D26]">{previewResult.reason}</p>
+                  <p className="text-[#73521D]">{previewResult.reason}</p>
                 )}
               </div>
             )}
           </div>
 
-          <div className="rounded-xl border border-[#E2E6E1] bg-[#F0E9DE]/60 p-4 text-xs text-[#202522] space-y-1.5">
-            <p className="flex items-center gap-1.5 font-semibold">
-              <ShieldCheck className="h-4 w-4 text-[#365B4D]" />
-              Safety boundary
+          <div className="rounded-[10px] border border-[#DED8CD] bg-[#EAE4D8]/60 p-4 text-xs space-y-1.5">
+            <p className="flex items-center gap-1.5 font-medium text-[#292824]">
+              <ShieldCheck className="h-4 w-4 text-[#843C48]" />
+              Protected boundaries
             </p>
-            <p className="text-[#68716B]">
-              Incoming brand messages are isolated as untrusted input. Custom
-              instructions cannot bypass pricing approval or disclose private
-              floor rates.
+            <p className="text-[#77736C]">
+              Incoming messages are treated as untrusted external text. Custom
+              instructions cannot override approval requirements or disclose
+              private floor rates.
             </p>
           </div>
-        </div>
+        </aside>
       </div>
     </div>
   );
@@ -398,7 +411,7 @@ export function IntegrationsView({
   const [simNotice, setSimNotice] = useState<string | null>(null);
 
   const origin =
-    typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
+    typeof window !== "undefined" ? window.location.origin : "http://localhost:3005";
 
   async function runSandboxTest(e: React.FormEvent) {
     e.preventDefault();
@@ -420,7 +433,7 @@ export function IntegrationsView({
         `Processed demonstration inquiry (${data.thread.stage}). ${
           data.decision?.requiresApproval
             ? "Held in Inbox for approval."
-            : "Qualification reply generated."
+            : "Qualification reply recorded."
         }`
       );
       await onSimulated(data.thread.id);
@@ -432,50 +445,45 @@ export function IntegrationsView({
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-[28px] font-semibold tracking-tight text-[#202522]">
-          Integrations
-        </h1>
-        <p className="text-sm text-[#68716B]">
-          Honest connection status for Instagram, Telegram approvals, and AI
-          drafting. Provider credentials remain strictly on the server.
-        </p>
-      </div>
+    <div className="space-y-8">
+      <EditorialPageHeader
+        eyebrow="Developer & connection status"
+        title="Integrations"
+        subtitle="Genuine server connection status for Instagram, Telegram approvals, and drafting services."
+      />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <IntegrationCard
           title="Instagram (Meta Graph API)"
           info={integrationStatus.instagram}
-          extra={`Webhook URL: ${origin}/api/webhooks/instagram`}
+          extra={`Callback: ${origin}/api/webhooks/instagram`}
         />
         <IntegrationCard
           title="Telegram Mobile Approvals"
           info={integrationStatus.telegram}
-          extra={`Webhook URL: ${origin}/api/webhooks/telegram`}
+          extra={`Callback: ${origin}/api/webhooks/telegram`}
         />
         <IntegrationCard
-          title="Google Gemini Drafting"
+          title="Drafting Service (Gemini)"
           info={integrationStatus.gemini}
-          extra={`Configured model: ${integrationStatus.geminiModel}`}
+          extra="Server-configured API credentials"
         />
       </div>
 
-      {/* Explicit Demonstration Sandbox */}
+      {/* Demonstration Sandbox */}
       <form
         onSubmit={runSandboxTest}
-        className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-6 space-y-4"
+        className="rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-6 space-y-4"
       >
         <div className="flex items-center gap-2">
-          <FlaskConical className="h-4 w-4 text-[#365B4D]" />
-          <h2 className="text-[18px] font-semibold text-[#202522]">
+          <FlaskConical className="h-4 w-4 text-[#843C48]" />
+          <h2 className="font-editorial text-[22px] text-[#292824]">
             Demonstration inquiry sandbox
           </h2>
         </div>
-        <p className="text-sm text-[#68716B]">
-          Test how CreatorKit classifies inquiries, extracts requirements, and
-          applies approval rules locally without sending live Instagram
-          messages.
+        <p className="text-[13px] text-[#77736C]">
+          Test inbound collaboration messages locally without touching live
+          Instagram accounts.
         </p>
 
         <div className="flex flex-wrap gap-2">
@@ -513,7 +521,7 @@ export function IntegrationsView({
                 setSimName(preset.name);
                 setSimText(preset.text);
               }}
-              className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-1.5 text-xs font-medium text-[#202522] hover:bg-[#F0E9DE]"
+              className="rounded-[6px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-1.5 text-xs font-medium text-[#292824] hover:bg-[#EAE4D8]"
             >
               {preset.label}
             </button>
@@ -522,46 +530,42 @@ export function IntegrationsView({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
           <label className="space-y-1">
-            <span className="font-medium text-[#202522]">Sender handle</span>
+            <span className="font-medium text-[#292824]">Sender handle</span>
             <input
               value={simHandle}
               onChange={(e) => setSimHandle(e.target.value)}
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+              className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
             />
           </label>
           <label className="space-y-1">
-            <span className="font-medium text-[#202522]">Contact name</span>
+            <span className="font-medium text-[#292824]">Contact name</span>
             <input
               value={simName}
               onChange={(e) => setSimName(e.target.value)}
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+              className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
             />
           </label>
         </div>
 
         <label className="block space-y-1 text-xs">
-          <span className="font-medium text-[#202522]">Simulated message</span>
+          <span className="font-medium text-[#292824]">Simulated message</span>
           <textarea
             rows={3}
             value={simText}
             onChange={(e) => setSimText(e.target.value)}
-            className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3 text-sm text-[#202522]"
+            className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] p-3 text-sm text-[#292824]"
           />
         </label>
 
         {simNotice && (
-          <div className="rounded-lg border border-[#C9DEC9] bg-[#E8F1EB] px-3 py-2 text-xs text-[#2E573D]">
+          <div className="rounded-[7px] border border-[#C9D8C9] bg-[#EAF0EA] px-3 py-2 text-xs text-[#3A543A]">
             {simNotice}
           </div>
         )}
 
-        <button
-          type="submit"
-          disabled={simBusy || !simText.trim()}
-          className="min-h-[42px] rounded-lg bg-[#365B4D] px-4 py-2 text-sm font-medium text-white hover:bg-[#29483C] disabled:opacity-50"
-        >
-          {simBusy ? "Processing..." : "Run sandbox inquiry"}
-        </button>
+        <StudioButton type="submit" disabled={simBusy || !simText.trim()}>
+          {simBusy ? "Processing..." : "Send to sandbox inbox"}
+        </StudioButton>
       </form>
     </div>
   );
@@ -578,28 +582,28 @@ function IntegrationCard({
 }) {
   const badgeClass =
     info.status === "connected"
-      ? "border-[#C9DEC9] bg-[#E8F1EB] text-[#2E573D]"
+      ? "border-[#C9D8C9] bg-[#EAF0EA] text-[#3A543A]"
       : info.status === "action_required"
-        ? "border-[#EADCC2] bg-[#F7F1E5] text-[#7C5D26]"
-        : "border-[#E2E6E1] bg-[#FAFAF7] text-[#68716B]";
+        ? "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]"
+        : "border-[#DED8CD] bg-[#F7F4ED] text-[#77736C]";
 
   return (
-    <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 space-y-3">
+    <div className="rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-5 space-y-3">
       <div className="flex items-start justify-between gap-2">
-        <h2 className="text-[15px] font-semibold text-[#202522]">{title}</h2>
+        <h2 className="text-[15px] font-semibold text-[#292824]">{title}</h2>
         <span
-          className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium ${badgeClass}`}
+          className={`shrink-0 rounded-[6px] border px-2 py-0.5 text-[11px] font-medium ${badgeClass}`}
         >
           {info.label}
         </span>
       </div>
-      <p className="text-xs leading-relaxed text-[#68716B]">{info.detail}</p>
+      <p className="text-xs leading-relaxed text-[#77736C]">{info.detail}</p>
       {info.actionHint && (
-        <p className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-2.5 text-xs text-[#202522]">
+        <p className="rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] p-2.5 text-xs text-[#292824]">
           {info.actionHint}
         </p>
       )}
-      <p className="truncate text-[11px] text-[#68716B]">{extra}</p>
+      <p className="truncate text-[11px] text-[#77736C]">{extra}</p>
     </div>
   );
 }
@@ -676,69 +680,61 @@ export function AccountSettingsView({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-[28px] font-semibold tracking-tight text-[#202522]">
-            Account Settings
-          </h1>
-          <p className="text-sm text-[#68716B]">
-            Manage your creator profile, default currency, timezone, and
-            notification privacy.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={signOut}
-          className="min-h-[40px] rounded-lg border border-[#EBD2D2] bg-[#F9ECEC] px-4 py-2 text-xs font-medium text-[#8C3B3B]"
-        >
-          Sign out
-        </button>
-      </div>
+    <div className="space-y-8">
+      <EditorialPageHeader
+        eyebrow="Profile & security"
+        title="Account Settings"
+        subtitle="Manage your creator identity, currency, timezone, and notification privacy."
+        action={
+          <StudioButton variant="danger" onClick={signOut}>
+            Sign out
+          </StudioButton>
+        }
+      />
 
       <form
         onSubmit={saveAccount}
-        className="max-w-2xl rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-6 space-y-4 text-xs"
+        className="max-w-2xl rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-6 space-y-4 text-xs"
       >
         {notice && (
-          <div className="rounded-lg border border-[#C9DEC9] bg-[#E8F1EB] px-3 py-2 text-[#2E573D]">
+          <div className="rounded-[7px] border border-[#C9D8C9] bg-[#EAF0EA] px-3 py-2 text-[#3A543A]">
             {notice}
           </div>
         )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="space-y-1">
-            <span className="font-medium text-[#202522]">Display name</span>
+            <span className="font-medium text-[#292824]">Display name</span>
             <input
               value={form.displayName}
               onChange={(e) =>
                 setForm({ ...form, displayName: e.target.value })
               }
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+              className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
             />
           </label>
           <label className="space-y-1">
-            <span className="font-medium text-[#202522]">Instagram handle</span>
+            <span className="font-medium text-[#292824]">Instagram handle</span>
             <input
               value={form.handle}
               onChange={(e) => setForm({ ...form, handle: e.target.value })}
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+              className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
             />
           </label>
           <label className="space-y-1 sm:col-span-2">
-            <span className="font-medium text-[#202522]">Niche</span>
+            <span className="font-medium text-[#292824]">Content niche</span>
             <input
               value={form.niche}
               onChange={(e) => setForm({ ...form, niche: e.target.value })}
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+              className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
             />
           </label>
           <label className="space-y-1">
-            <span className="font-medium text-[#202522]">Default currency</span>
+            <span className="font-medium text-[#292824]">Default currency</span>
             <select
               value={form.currency}
               onChange={(e) => setForm({ ...form, currency: e.target.value })}
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-2.5 py-2 text-sm text-[#202522]"
+              className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-2.5 py-2 text-sm text-[#292824]"
             >
               <option value="INR">INR (₹)</option>
               <option value="USD">USD ($)</option>
@@ -747,40 +743,40 @@ export function AccountSettingsView({
             </select>
           </label>
           <label className="space-y-1">
-            <span className="font-medium text-[#202522]">Timezone</span>
+            <span className="font-medium text-[#292824]">Timezone</span>
             <input
               value={form.timezone}
               onChange={(e) => setForm({ ...form, timezone: e.target.value })}
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+              className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
             />
           </label>
           <label className="space-y-1">
-            <span className="font-medium text-[#202522]">Followers</span>
+            <span className="font-medium text-[#292824]">Followers</span>
             <input
               type="number"
               value={form.followers}
               onChange={(e) =>
                 setForm({ ...form, followers: Number(e.target.value) })
               }
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+              className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
             />
           </label>
           <label className="space-y-1">
-            <span className="font-medium text-[#202522]">Avg Reel views</span>
+            <span className="font-medium text-[#292824]">Avg Reel views</span>
             <input
               type="number"
               value={form.avgReelViews}
               onChange={(e) =>
                 setForm({ ...form, avgReelViews: Number(e.target.value) })
               }
-              className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+              className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
             />
           </label>
         </div>
 
-        <label className="flex items-center justify-between gap-3 border-t border-[#E2E6E1] pt-3">
-          <span className="text-[#202522]">
-            Include private pricing summary in Telegram approval notifications
+        <label className="flex items-center justify-between gap-3 border-t border-[#DED8CD] pt-3">
+          <span className="text-[#292824]">
+            Include pricing figures in Telegram approval notifications
           </span>
           <input
             type="checkbox"
@@ -788,31 +784,27 @@ export function AccountSettingsView({
             onChange={(e) =>
               setForm({ ...form, sharePricingInTelegram: e.target.checked })
             }
-            className="h-4 w-4 accent-[#365B4D]"
+            className="h-4 w-4 accent-[#843C48]"
           />
         </label>
 
-        <label className="block space-y-1 border-t border-[#E2E6E1] pt-3">
-          <span className="font-medium text-[#202522]">
-            Update studio password (optional, min 8 characters)
+        <label className="block space-y-1 border-t border-[#DED8CD] pt-3">
+          <span className="font-medium text-[#292824]">
+            Update password (optional, min 8 characters)
           </span>
           <input
             type="password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             placeholder="Leave blank to keep current password"
-            className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+            className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
           />
         </label>
 
-        <button
-          type="submit"
-          disabled={saving}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[#365B4D] px-5 py-2 text-sm font-medium text-white hover:bg-[#29483C]"
-        >
+        <StudioButton type="submit" disabled={saving}>
           <Save className="h-4 w-4" />
           {saving ? "Saving..." : "Save account settings"}
-        </button>
+        </StudioButton>
       </form>
     </div>
   );

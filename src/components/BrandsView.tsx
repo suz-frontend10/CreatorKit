@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Building2, ExternalLink, Save } from "lucide-react";
+import { ExternalLink, Save } from "lucide-react";
 import type { BrandSummary, CreatorProfile } from "@/lib/types";
 import { formatMoney } from "./shared";
+import { EditorialPageHeader, SectionLabel, StudioButton } from "./ui";
 
 interface BrandsViewProps {
   brands: BrandSummary[];
@@ -57,31 +58,28 @@ export function BrandsView({
       });
       if (!res.ok) throw new Error("Could not update brand record.");
       await onRefresh();
-      setSavedNotice("Brand notes saved.");
+      setSavedNotice("Relationship notes saved.");
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-[28px] font-semibold tracking-tight text-[#202522]">
-          Brands
-        </h1>
-        <p className="text-sm text-[#68716B]">
-          Persistent relationship history, past agreed rates, and notes used as
-          reference during future negotiations.
-        </p>
-      </div>
+    <div className="space-y-8">
+      <EditorialPageHeader
+        eyebrow="Business address book"
+        title="Brand Relationships"
+        subtitle="Recorded contacts, past agreed rates, payment history, and personal notes referenced during future negotiations."
+      />
 
       {brands.length === 0 ? (
-        <div className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-8 text-center text-sm text-[#68716B]">
+        <div className="border-t border-b border-[#DED8CD] py-10 text-center text-sm text-[#77736C]">
           No brand relationships recorded yet.
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div className="space-y-2.5 lg:col-span-5">
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+          {/* Editorial Address Index */}
+          <div className="rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] divide-y divide-[#DED8CD] lg:col-span-5 self-start">
             {brands.map((brand) => {
               const active = selected?.id === brand.id;
               return (
@@ -89,33 +87,29 @@ export function BrandsView({
                   key={brand.id}
                   type="button"
                   onClick={() => selectBrand(brand)}
-                  className={`w-full rounded-xl border p-4 text-left transition-colors ${
-                    active
-                      ? "border-[#365B4D] bg-[#E7EDE8]/60"
-                      : "border-[#E2E6E1] bg-[#FFFFFF] hover:bg-[#FAFAF7]"
+                  className={`w-full p-4 text-left transition-colors ${
+                    active ? "bg-[#EADADD]/45" : "hover:bg-[#F7F4ED]"
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#F0E9DE]">
-                        <Building2 className="h-4 w-4 text-[#365B4D]" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-semibold text-[#202522]">
-                          {brand.name}
-                        </p>
-                        <p className="text-xs text-[#68716B]">{brand.handle}</p>
-                      </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div>
+                      <p className="font-editorial text-[19px] text-[#292824]">
+                        {brand.name}
+                      </p>
+                      <p className="text-[12px] text-[#77736C]">
+                        {brand.handle}
+                        {brand.category ? ` · ${brand.category}` : ""}
+                      </p>
                     </div>
                     {brand.lastAgreedRate !== null && (
-                      <span className="rounded-md border border-[#C9DEC9] bg-[#E8F1EB] px-2 py-0.5 text-xs font-medium text-[#2E573D]">
-                        Last: {formatMoney(brand.lastAgreedRate, profile.currency)}
+                      <span className="font-editorial text-[16px] text-[#3A543A]">
+                        {formatMoney(brand.lastAgreedRate, profile.currency)}
                       </span>
                     )}
                   </div>
-                  <p className="mt-2 text-xs text-[#68716B]">
-                    {brand.dealCount} conversation(s) ·{" "}
-                    {brand.agreedDealCount} agreed · {brand.paidCount} paid
+                  <p className="mt-1.5 text-[12px] text-[#77736C]">
+                    {brand.dealCount} thread(s) · {brand.agreedDealCount} agreed
+                    · {brand.paidCount} paid
                     {brand.overdueCount > 0
                       ? ` · ${brand.overdueCount} overdue`
                       : ""}
@@ -125,102 +119,105 @@ export function BrandsView({
             })}
           </div>
 
+          {/* Brand Dossier */}
           {selected && (
             <form
               onSubmit={saveBrand}
-              className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-6 space-y-4 lg:col-span-7"
+              className="rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-6 space-y-6 lg:col-span-7"
             >
-              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#E2E6E1] pb-3">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#DED8CD] pb-4">
                 <div>
-                  <h2 className="text-[18px] font-semibold text-[#202522]">
+                  <SectionLabel>Brand profile</SectionLabel>
+                  <h2 className="mt-1 font-editorial text-[26px] text-[#292824]">
                     {selected.name}
                   </h2>
-                  <p className="text-xs text-[#68716B]">
+                  <p className="text-[13px] text-[#77736C]">
                     {selected.handle}
+                    {selected.contactName ? ` · ${selected.contactName}` : ""}
                     {selected.category ? ` · ${selected.category}` : ""}
                   </p>
                 </div>
                 {selected.activeThreadIds[0] && (
-                  <button
+                  <StudioButton
                     type="button"
+                    variant="secondary"
                     onClick={() => onOpenThread(selected.activeThreadIds[0])}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-1.5 text-xs font-medium text-[#202522] hover:bg-[#F0E9DE]"
                   >
-                    Open latest conversation
+                    Open correspondence
                     <ExternalLink className="h-3.5 w-3.5" />
-                  </button>
+                  </StudioButton>
                 )}
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-                <div className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3">
-                  <p className="text-[#68716B]">Total agreed value</p>
-                  <p className="mt-1 text-base font-semibold text-[#202522]">
+              <div className="grid grid-cols-1 gap-4 border-b border-[#DED8CD] pb-5 sm:grid-cols-3 text-sm">
+                <div>
+                  <p className="text-[12px] text-[#77736C]">
+                    Recorded agreed value
+                  </p>
+                  <p className="mt-1 font-editorial text-[22px] text-[#292824]">
                     {formatMoney(selected.totalAgreedValue, profile.currency)}
                   </p>
                 </div>
-                <div className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3">
-                  <p className="text-[#68716B]">Last agreed rate</p>
-                  <p className="mt-1 text-base font-semibold text-[#365B4D]">
+                <div>
+                  <p className="text-[12px] text-[#77736C]">Last agreed rate</p>
+                  <p className="mt-1 font-editorial text-[22px] text-[#843C48]">
                     {formatMoney(selected.lastAgreedRate, profile.currency)}
                   </p>
                 </div>
-                <div className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3">
-                  <p className="text-[#68716B]">Deliverables history</p>
-                  <p className="mt-1 font-medium text-[#202522]">
+                <div>
+                  <p className="text-[12px] text-[#77736C]">
+                    Recent deliverables
+                  </p>
+                  <p className="mt-1 text-[13px] font-medium text-[#292824]">
                     {selected.lastDeliverables.join(", ") || "None recorded"}
                   </p>
                 </div>
               </div>
 
               {savedNotice && (
-                <div className="rounded-lg border border-[#C9DEC9] bg-[#E8F1EB] px-3 py-2 text-xs text-[#2E573D]">
+                <div className="rounded-[7px] border border-[#C9D8C9] bg-[#EAF0EA] px-3 py-2 text-xs text-[#3A543A]">
                   {savedNotice}
                 </div>
               )}
 
               <label className="block space-y-1 text-xs">
-                <span className="font-medium text-[#202522]">Contact email</span>
+                <span className="font-medium text-[#292824]">Contact email</span>
                 <input
                   value={contactEmail}
                   onChange={(e) => setContactEmail(e.target.value)}
-                  className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+                  className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
                 />
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="font-medium text-[#202522]">
+                <span className="font-medium text-[#292824]">
                   Communication preferences
                 </span>
                 <input
                   value={prefs}
                   onChange={(e) => setPrefs(e.target.value)}
                   placeholder="e.g. Prefers email for briefs after DM alignment"
-                  className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+                  className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
                 />
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="font-medium text-[#202522]">
+                <span className="font-medium text-[#292824]">
                   Creator relationship notes
                 </span>
                 <textarea
                   rows={3}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Record payment reliability, revision expectations, or past context..."
-                  className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3 text-sm text-[#202522]"
+                  placeholder="Record payment timeliness, revision style, or campaign notes..."
+                  className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] p-3 text-sm text-[#292824]"
                 />
               </label>
 
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-[#365B4D] px-4 py-2 text-sm font-medium text-white hover:bg-[#29483C]"
-              >
+              <StudioButton type="submit" disabled={saving}>
                 <Save className="h-4 w-4" />
-                {saving ? "Saving..." : "Save brand notes"}
-              </button>
+                {saving ? "Saving..." : "Save notes"}
+              </StudioButton>
             </form>
           )}
         </div>

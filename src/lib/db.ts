@@ -73,13 +73,15 @@ function ensureColumn(
   table: string,
   column: string,
   definition: string
-): void {
+): boolean {
   const cols = db
     .prepare(`PRAGMA table_info(${table})`)
     .all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === column)) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+    return true;
   }
+  return false;
 }
 
 function initSchema(db: DatabaseSync): void {
@@ -285,16 +287,16 @@ function initSchema(db: DatabaseSync): void {
 
   ensureColumn(db, "rate_card_items", "kind", "TEXT NOT NULL DEFAULT 'deliverable'");
   ensureColumn(db, "rate_card_items", "pricing_type", "TEXT NOT NULL DEFAULT 'fixed'");
-  ensureColumn(db, "rate_card_items", "currency", "TEXT NOT NULL DEFAULT 'INR'");
+  const addedRateCurrency = ensureColumn(db, "rate_card_items", "currency", "TEXT NOT NULL DEFAULT 'INR'");
 
   ensureColumn(db, "threads", "creator_id", "INTEGER NOT NULL DEFAULT 1");
-  ensureColumn(db, "threads", "brand_id", "TEXT");
+  const addedBrandId = ensureColumn(db, "threads", "brand_id", "TEXT");
   ensureColumn(db, "threads", "collaboration_type", "TEXT");
   ensureColumn(db, "threads", "campaign_objective", "TEXT");
   ensureColumn(db, "threads", "delivery_status", "TEXT NOT NULL DEFAULT 'not_started'");
   ensureColumn(db, "threads", "payment_status", "TEXT NOT NULL DEFAULT 'not_invoiced'");
   ensureColumn(db, "threads", "floor_total", "INTEGER");
-  ensureColumn(db, "threads", "currency", "TEXT NOT NULL DEFAULT 'INR'");
+  const addedThreadCurrency = ensureColumn(db, "threads", "currency", "TEXT NOT NULL DEFAULT 'INR'");
   ensureColumn(db, "threads", "payment_terms", "TEXT");
   ensureColumn(db, "threads", "missing_requirements_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "threads", "deal_revision", "INTEGER NOT NULL DEFAULT 1");
@@ -303,6 +305,47 @@ function initSchema(db: DatabaseSync): void {
   ensureColumn(db, "threads", "last_brand_message_at", "TEXT");
 
   ensureColumn(db, "deal_tasks", "is_contractual", "INTEGER NOT NULL DEFAULT 0");
+
+  // Backfill currency, floor_total, and brand links for migrated DBs
+  const profileCurrencyRow = db
+    .prepare("SELECT currency FROM creator_profile WHERE id = 1")
+    .get() as { currency?: string } | undefined;
+  const profileCurrency = profileCurrencyRow?.currency;
+
+  if (profileCurrency) {
+    if (addedRateCurrency) {
+      db.prepare("UPDATE rate_card_items SET currency = ?").run(profileCurrency);
+    }
+    if (addedThreadCurrency) {
+      db.prepare("UPDATE threads SET currency = ?").run(profileCurrency);
+    }
+  }
+
+  db.prepare(
+    "UPDATE threads SET floor_total = ROUND(quoted_total * 0.72) WHERE floor_total IS NULL AND quoted_total IS NOT NULL"
+  ).run();
+
+  if (addedBrandId || (db.prepare("SELECT COUNT(*) as cnt FROM brands").get() as { cnt: number }).cnt === 0) {
+    const unlinked = db
+      .prepare("SELECT id, sender_handle, sender_name, brand_name, contact_email FROM threads WHERE brand_id IS NULL AND intent NOT IN ('fan_dm', 'spam')")
+      .all() as Array<Record<string, unknown>>;
+    for (const t of unlinked) {
+      const name = String(t.brand_name || t.sender_name || t.sender_handle);
+      const handle = String(t.sender_handle);
+      const existingBrand = db
+        .prepare("SELECT id FROM brands WHERE LOWER(handle) = ? OR LOWER(name) = ? LIMIT 1")
+        .get(handle.toLowerCase(), name.toLowerCase()) as { id: string } | undefined;
+      const bId = existingBrand?.id ?? `brd_${crypto.randomUUID().slice(0, 10)}`;
+      if (!existingBrand) {
+        const ts = new Date().toISOString();
+        db.prepare(
+          `INSERT INTO brands (id, name, handle, contact_name, contact_email, category, communication_preferences, notes, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)`
+        ).run(bId, name, handle, String(t.sender_name || ""), t.contact_email ? String(t.contact_email) : null, ts, ts);
+      }
+      db.prepare("UPDATE threads SET brand_id = ? WHERE id = ?").run(bId, String(t.id));
+    }
+  }
 }
 
 function isoDateOffset(daysFromToday: number): string {

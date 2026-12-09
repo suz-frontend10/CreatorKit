@@ -3,21 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  BadgeIndianRupee,
   Bell,
-  Building2,
   CalendarDays,
-  ChevronLeft,
-  ChevronRight,
-  Home,
+  ChevronDown,
   Inbox,
   Kanban,
+  Layers,
   MoreHorizontal,
-  Plug,
-  Settings,
-  Sliders,
-  UserCog,
-  Wallet,
+  Sun,
 } from "lucide-react";
 import type {
   BrandSummary,
@@ -45,16 +38,23 @@ import {
 } from "./SettingsViews";
 
 type NavSection =
-  | "overview"
+  | "today"
   | "inbox"
   | "deals"
-  | "calendar"
-  | "payments"
   | "ratecard"
+  | "payments"
   | "brands"
+  | "calendar"
   | "assistant"
   | "integrations"
   | "account";
+
+const STUDIO_SECTIONS = new Set<NavSection>([
+  "deals",
+  "ratecard",
+  "payments",
+  "brands",
+]);
 
 interface CreatorKitAppProps {
   initialSession: CreatorSession;
@@ -80,10 +80,10 @@ export function CreatorKitApp({
   initialIntegrationStatus,
 }: CreatorKitAppProps) {
   const router = useRouter();
-  const [nav, setNav] = useState<NavSection>("overview");
+  const [nav, setNav] = useState<NavSection>("today");
   const [dealDetailId, setDealDetailId] = useState<string | null>(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showMoreDrawer, setShowMoreDrawer] = useState(false);
 
   const [profile, setProfile] = useState(initialProfile);
@@ -98,7 +98,9 @@ export function CreatorKitApp({
     initialIntegrationStatus
   );
 
-  const pendingApprovals = threads.filter((t) => !t.archived && t.requiresApproval);
+  const pendingApprovals = threads.filter(
+    (t) => !t.archived && t.requiresApproval
+  );
   const overduePayments = payments.filter((p) => p.status === "overdue");
   const notificationCount = pendingApprovals.length + overduePayments.length;
 
@@ -157,6 +159,7 @@ export function CreatorKitApp({
     setNav(section);
     setShowMoreDrawer(false);
     setShowNotifications(false);
+    setShowSettingsMenu(false);
   }
 
   async function openInboxThread(threadId: string) {
@@ -170,157 +173,92 @@ export function CreatorKitApp({
     setShowMoreDrawer(false);
   }
 
-  const primaryNav: Array<{
-    id: NavSection;
-    label: string;
-    icon: typeof Home;
-    badge?: number;
-  }> = [
-    { id: "overview", label: "Overview", icon: Home },
-    {
-      id: "inbox",
-      label: "Inbox",
-      icon: Inbox,
-      badge: pendingApprovals.length > 0 ? pendingApprovals.length : undefined,
-    },
-    { id: "deals", label: "Deals", icon: Kanban },
-    { id: "calendar", label: "Calendar", icon: CalendarDays },
-    { id: "payments", label: "Payments", icon: Wallet },
-    { id: "ratecard", label: "Rate Card", icon: BadgeIndianRupee },
-    { id: "brands", label: "Brands", icon: Building2 },
-  ];
-
-  const secondaryNav: Array<{
-    id: NavSection;
-    label: string;
-    icon: typeof Settings;
-  }> = [
-    { id: "assistant", label: "Assistant Settings", icon: Sliders },
-    { id: "integrations", label: "Integrations", icon: Plug },
-    { id: "account", label: "Account Settings", icon: UserCog },
-  ];
+  const inStudio = STUDIO_SECTIONS.has(nav);
 
   return (
-    <div className="min-h-screen bg-[#FAFAF7] text-[#202522] flex">
-      {/* Desktop Collapsible Left Sidebar */}
-      <aside
-        className={`hidden md:flex flex-col border-r border-[#E2E6E1] bg-[#FFFFFF] transition-all duration-150 ${
-          sidebarCollapsed ? "w-[72px]" : "w-[236px]"
-        }`}
-      >
-        <div className="flex h-16 items-center justify-between border-b border-[#E2E6E1] px-4">
-          <div className="flex items-center gap-2.5 overflow-hidden">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#365B4D] text-sm font-semibold text-white">
-              C
-            </div>
-            {!sidebarCollapsed && (
-              <span className="truncate text-[15px] font-semibold tracking-tight text-[#202522]">
+    <div className="min-h-screen bg-[#F7F4ED] text-[#292824] pb-20 md:pb-8">
+      {/* Refined Horizontal Editorial Header */}
+      <header className="sticky top-0 z-30 border-b border-[#DED8CD] bg-[#FFFDF9]/95 backdrop-blur-sm">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-8">
+            <button
+              type="button"
+              onClick={() => navigateTo("today")}
+              className="flex items-baseline gap-2.5 text-left"
+            >
+              <span className="font-editorial text-[21px] font-medium tracking-[-0.02em] text-[#292824]">
                 CreatorKit
               </span>
-            )}
-          </div>
-          <button
-            type="button"
-            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            className="rounded-lg p-1.5 text-[#68716B] hover:bg-[#FAFAF7] hover:text-[#202522]"
-          >
-            {sidebarCollapsed ? (
-              <ChevronRight className="h-4 w-4" />
-            ) : (
-              <ChevronLeft className="h-4 w-4" />
-            )}
-          </button>
-        </div>
+              <span className="hidden text-[12px] text-[#77736C] sm:inline">
+                {profile.handle}
+              </span>
+            </button>
 
-        <nav className="flex-1 space-y-6 p-3">
-          <div className="space-y-1">
-            {primaryNav.map((item) => {
-              const Icon = item.icon;
-              const active = nav === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigateTo(item.id)}
-                  className={`flex min-h-[40px] w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                    active
-                      ? "bg-[#E7EDE8] text-[#365B4D]"
-                      : "text-[#68716B] hover:bg-[#FAFAF7] hover:text-[#202522]"
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className="h-4 w-4 shrink-0" />
-                    {!sidebarCollapsed && <span>{item.label}</span>}
-                  </span>
-                  {!sidebarCollapsed && item.badge !== undefined && (
-                    <span className="rounded-md bg-[#F7F1E5] border border-[#EADCC2] px-1.5 py-0.5 text-[11px] font-semibold text-[#7C5D26]">
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+            {/* Primary Horizontal Desktop Navigation */}
+            <nav
+              aria-label="Primary navigation"
+              className="hidden items-center gap-1 md:flex"
+            >
+              {(
+                [
+                  { id: "today", label: "Today" },
+                  {
+                    id: "inbox",
+                    label: "Inbox",
+                    badge:
+                      pendingApprovals.length > 0
+                        ? pendingApprovals.length
+                        : undefined,
+                  },
+                  { id: "deals", label: "Studio", group: true },
+                  { id: "calendar", label: "Calendar" },
+                ] as const
+              ).map((item) => {
+                const active =
+                  "group" in item && item.group ? inStudio : nav === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateTo(item.id)}
+                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[14px] font-medium transition-colors duration-150 ${
+                      active
+                        ? "bg-[#EADADD] text-[#6B303A]"
+                        : "text-[#77736C] hover:bg-[#EAE4D8]/60 hover:text-[#292824]"
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {"badge" in item && item.badge !== undefined && (
+                      <span className="rounded-[5px] bg-[#843C48] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[#FFFDF9]">
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          <div className="border-t border-[#E2E6E1] pt-4 space-y-1">
-            {!sidebarCollapsed && (
-              <p className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-[#68716B]">
-                Settings
-              </p>
-            )}
-            {secondaryNav.map((item) => {
-              const Icon = item.icon;
-              const active = nav === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigateTo(item.id)}
-                  className={`flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                    active
-                      ? "bg-[#E7EDE8] text-[#365B4D]"
-                      : "text-[#68716B] hover:bg-[#FAFAF7] hover:text-[#202522]"
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  {!sidebarCollapsed && <span>{item.label}</span>}
-                </button>
-              );
-            })}
-          </div>
-        </nav>
-      </aside>
-
-      {/* Main Column */}
-      <div className="flex flex-1 flex-col min-w-0 pb-20 md:pb-0">
-        {/* Compact Top Header */}
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-[#E2E6E1] bg-[#FFFFFF]/95 px-4 backdrop-blur sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#365B4D] text-xs font-semibold text-white md:hidden">
-              C
-            </div>
-            <span className="text-sm font-semibold text-[#202522]">
-              {profile.displayName}
-            </span>
-            <span className="text-xs text-[#68716B]">{profile.handle}</span>
+          {/* Right Utilities: Notifications + Profile/Settings Menu */}
+          <div className="relative flex items-center gap-2 shrink-0">
             {initialSession.isDemoWorkspace && (
-              <span className="rounded-md border border-[#E2E6E1] bg-[#F0E9DE] px-2 py-0.5 text-[11px] text-[#202522]">
-                Demo workspace
+              <span className="hidden whitespace-nowrap rounded-[6px] border border-[#DED8CD] bg-[#EAE4D8] px-2.5 py-1 text-[11px] font-medium text-[#292824] lg:inline-block">
+                Demo studio
               </span>
             )}
-          </div>
 
-          <div className="relative flex items-center gap-2">
             <button
               type="button"
               aria-label="Notifications"
-              onClick={() => setShowNotifications((v) => !v)}
-              className="relative inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] text-[#202522] hover:bg-[#F0E9DE]"
+              onClick={() => {
+                setShowNotifications((v) => !v);
+                setShowSettingsMenu(false);
+              }}
+              className="relative inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-[7px] border border-[#DED8CD] bg-[#FFFDF9] text-[#292824] transition-colors hover:bg-[#EAE4D8]/60"
             >
               <Bell className="h-4 w-4" />
               {notificationCount > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#365B4D] px-1 text-[10px] font-semibold text-white">
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#843C48] px-1 text-[10px] font-semibold text-[#FFFDF9]">
                   {notificationCount}
                 </span>
               )}
@@ -328,31 +266,37 @@ export function CreatorKitApp({
 
             <button
               type="button"
-              onClick={() => navigateTo("account")}
-              className="hidden min-h-[40px] items-center rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#202522] hover:bg-[#FAFAF7] sm:inline-flex"
+              onClick={() => {
+                setShowSettingsMenu((v) => !v);
+                setShowNotifications(false);
+              }}
+              className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-[7px] border border-[#DED8CD] bg-[#FFFDF9] px-3 py-1.5 text-[13px] font-medium text-[#292824] transition-colors hover:bg-[#EAE4D8]/60"
             >
-              Account
+              <span className="hidden sm:inline">{profile.displayName}</span>
+              <span className="sm:hidden">Settings</span>
+              <ChevronDown className="h-3.5 w-3.5 text-[#77736C]" />
             </button>
 
             {showNotifications && (
-              <div className="absolute right-0 top-12 z-30 w-80 rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-4 space-y-3 shadow-sm">
-                <p className="text-xs font-semibold text-[#202522]">
-                  Attention needed ({notificationCount})
+              <div className="absolute right-0 top-12 z-40 w-80 rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-4 space-y-3 shadow-sm">
+                <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#77736C]">
+                  Needs review ({notificationCount})
                 </p>
                 {notificationCount === 0 ? (
-                  <p className="text-xs text-[#68716B]">
-                    No pending approvals or overdue payments.
+                  <p className="text-xs text-[#77736C]">
+                    No pending approvals or overdue invoices.
                   </p>
                 ) : (
-                  <div className="space-y-2 text-xs">
+                  <div className="divide-y divide-[#DED8CD]">
                     {pendingApprovals.map((t) => (
                       <button
                         key={t.id}
                         type="button"
                         onClick={() => openInboxThread(t.id)}
-                        className="block w-full rounded-lg border border-[#EADCC2] bg-[#F7F1E5] p-2.5 text-left text-[#202522]"
+                        className="block w-full py-2.5 text-left text-xs text-[#292824] hover:text-[#843C48]"
                       >
-                        Approval needed: {t.brandName || t.senderName}
+                        <span className="font-medium">Approval:</span>{" "}
+                        {t.brandName || t.senderName}
                       </button>
                     ))}
                     {overduePayments.map((p) => (
@@ -360,134 +304,192 @@ export function CreatorKitApp({
                         key={p.id}
                         type="button"
                         onClick={() => navigateTo("payments")}
-                        className="block w-full rounded-lg border border-[#EBD2D2] bg-[#F9ECEC] p-2.5 text-left text-[#8C3B3B]"
+                        className="block w-full py-2.5 text-left text-xs text-[#822C2F]"
                       >
-                        Overdue payment: {p.brandName}
+                        <span className="font-medium">Overdue:</span>{" "}
+                        {p.brandName}
                       </button>
                     ))}
                   </div>
                 )}
               </div>
             )}
+
+            {showSettingsMenu && (
+              <div className="absolute right-0 top-12 z-40 w-56 rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-1.5 shadow-sm">
+                {(
+                  [
+                    { id: "assistant", label: "Assistant settings" },
+                    { id: "integrations", label: "Integrations & sandbox" },
+                    { id: "account", label: "Account settings" },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateTo(item.id)}
+                    className={`flex min-h-[38px] w-full items-center rounded-[6px] px-3 text-left text-[13px] font-medium transition-colors ${
+                      nav === item.id
+                        ? "bg-[#EADADD] text-[#6B303A]"
+                        : "text-[#292824] hover:bg-[#EAE4D8]/60"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-        </header>
+        </div>
 
-        {/* Main Workspace */}
-        <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6 lg:p-8">
-          {nav === "overview" && (
-            <OverviewView
-              profile={profile}
+        {/* Contextual Secondary Studio Sub-Navigation */}
+        {inStudio && (
+          <div className="border-t border-[#DED8CD] bg-[#F7F4ED]/80">
+            <div className="mx-auto flex max-w-6xl items-center gap-1 overflow-x-auto px-4 py-2 sm:px-6 lg:px-8">
+              <span className="mr-2 hidden text-[11px] font-medium uppercase tracking-[0.12em] text-[#77736C] sm:inline">
+                Studio
+              </span>
+              {(
+                [
+                  { id: "deals", label: "Deals" },
+                  { id: "ratecard", label: "Rate Card" },
+                  { id: "payments", label: "Payments" },
+                  { id: "brands", label: "Brand Relationships" },
+                ] as const
+              ).map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => navigateTo(sub.id)}
+                  className={`shrink-0 rounded-[6px] px-3 py-1.5 text-[13px] font-medium transition-colors ${
+                    nav === sub.id
+                      ? "bg-[#FFFDF9] text-[#843C48] border border-[#DED8CD]"
+                      : "text-[#77736C] hover:text-[#292824]"
+                  }`}
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        {nav === "today" && (
+          <OverviewView
+            profile={profile}
+            threads={threads}
+            tasks={tasks}
+            payments={payments}
+            onOpenThread={openInboxThread}
+            onOpenDeal={openDealDetail}
+            onNavigate={(target) => navigateTo(target)}
+          />
+        )}
+
+        {nav === "inbox" && (
+          <InboxView
+            threads={threads}
+            selectedThread={selectedThread}
+            profile={profile}
+            rateCard={rateCard}
+            onSelectThread={selectThread}
+            onOpenDeal={openDealDetail}
+            onRefresh={refreshAll}
+          />
+        )}
+
+        {nav === "deals" &&
+          (dealDetailId ? (
+            <DealDetailView
+              threadId={dealDetailId}
+              onBack={() => setDealDetailId(null)}
+              onOpenInInbox={openInboxThread}
+              onRefreshGlobal={() => refreshAll()}
+            />
+          ) : (
+            <PipelineView
               threads={threads}
-              tasks={tasks}
-              payments={payments}
-              onOpenThread={openInboxThread}
+              profile={profile}
               onOpenDeal={openDealDetail}
-              onNavigate={(target) => navigateTo(target)}
-            />
-          )}
-
-          {nav === "inbox" && (
-            <InboxView
-              threads={threads}
-              selectedThread={selectedThread}
-              profile={profile}
-              rateCard={rateCard}
-              onSelectThread={selectThread}
-              onOpenDeal={openDealDetail}
-              onRefresh={refreshAll}
-            />
-          )}
-
-          {nav === "deals" &&
-            (dealDetailId ? (
-              <DealDetailView
-                threadId={dealDetailId}
-                onBack={() => setDealDetailId(null)}
-                onOpenInInbox={openInboxThread}
-                onRefreshGlobal={() => refreshAll()}
-              />
-            ) : (
-              <PipelineView
-                threads={threads}
-                profile={profile}
-                onOpenDeal={openDealDetail}
-                onRefresh={() => refreshAll()}
-              />
-            ))}
-
-          {nav === "calendar" && (
-            <CalendarView
-              tasks={tasks}
-              threads={threads}
-              timezone={profile.timezone}
-              telegramConfigured={integrationStatus.telegramConfigured}
-              onRefresh={() => refreshAll()}
-              onOpenThread={openInboxThread}
-            />
-          )}
-
-          {nav === "payments" && (
-            <PaymentsView
-              profile={profile}
-              threads={threads}
-              payments={payments}
-              onRefresh={() => refreshAll()}
-              onOpenThread={openInboxThread}
-            />
-          )}
-
-          {nav === "ratecard" && (
-            <RateCardView
-              profile={profile}
-              rateCard={rateCard}
               onRefresh={() => refreshAll()}
             />
-          )}
+          ))}
 
-          {nav === "brands" && (
-            <BrandsView
-              brands={brands}
-              profile={profile}
-              onRefresh={() => refreshAll()}
-              onOpenThread={openInboxThread}
-            />
-          )}
+        {nav === "calendar" && (
+          <CalendarView
+            tasks={tasks}
+            threads={threads}
+            timezone={profile.timezone}
+            telegramConfigured={integrationStatus.telegramConfigured}
+            onRefresh={() => refreshAll()}
+            onOpenThread={openInboxThread}
+          />
+        )}
 
-          {nav === "assistant" && (
-            <AssistantSettingsView
-              profile={profile}
-              onRefresh={() => refreshAll()}
-            />
-          )}
+        {nav === "payments" && (
+          <PaymentsView
+            profile={profile}
+            threads={threads}
+            payments={payments}
+            onRefresh={() => refreshAll()}
+            onOpenThread={openInboxThread}
+          />
+        )}
 
-          {nav === "integrations" && (
-            <IntegrationsView
-              integrationStatus={integrationStatus}
-              onSimulated={async (threadId) => {
-                await refreshAll(threadId);
-                await openInboxThread(threadId);
-              }}
-            />
-          )}
+        {nav === "ratecard" && (
+          <RateCardView
+            profile={profile}
+            rateCard={rateCard}
+            onRefresh={() => refreshAll()}
+          />
+        )}
 
-          {nav === "account" && (
-            <AccountSettingsView
-              profile={profile}
-              onRefresh={() => refreshAll()}
-              onLoggedOut={() => router.refresh()}
-            />
-          )}
-        </main>
-      </div>
+        {nav === "brands" && (
+          <BrandsView
+            brands={brands}
+            profile={profile}
+            onRefresh={() => refreshAll()}
+            onOpenThread={openInboxThread}
+          />
+        )}
+
+        {nav === "assistant" && (
+          <AssistantSettingsView
+            profile={profile}
+            onRefresh={() => refreshAll()}
+          />
+        )}
+
+        {nav === "integrations" && (
+          <IntegrationsView
+            integrationStatus={integrationStatus}
+            onSimulated={async (threadId) => {
+              await refreshAll(threadId);
+              await openInboxThread(threadId);
+            }}
+          />
+        )}
+
+        {nav === "account" && (
+          <AccountSettingsView
+            profile={profile}
+            onRefresh={() => refreshAll()}
+            onLoggedOut={() => router.refresh()}
+          />
+        )}
+      </main>
 
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed bottom-0 left-0 right-0 z-30 grid grid-cols-5 border-t border-[#E2E6E1] bg-[#FFFFFF] md:hidden"
+        className="fixed bottom-0 left-0 right-0 z-30 grid grid-cols-5 border-t border-[#DED8CD] bg-[#FFFDF9] md:hidden"
       >
         {(
           [
-            { id: "overview", label: "Home", icon: Home },
+            { id: "today", label: "Today", icon: Sun },
             { id: "inbox", label: "Inbox", icon: Inbox },
             { id: "deals", label: "Deals", icon: Kanban },
             { id: "calendar", label: "Calendar", icon: CalendarDays },
@@ -501,7 +503,7 @@ export function CreatorKitApp({
               type="button"
               onClick={() => navigateTo(item.id)}
               className={`flex min-h-[56px] flex-col items-center justify-center gap-1 text-[11px] font-medium ${
-                active ? "text-[#365B4D]" : "text-[#68716B]"
+                active ? "text-[#843C48]" : "text-[#77736C]"
               }`}
             >
               <Icon className="h-4 w-4" />
@@ -513,7 +515,15 @@ export function CreatorKitApp({
           type="button"
           onClick={() => setShowMoreDrawer((v) => !v)}
           className={`flex min-h-[56px] flex-col items-center justify-center gap-1 text-[11px] font-medium ${
-            showMoreDrawer ? "text-[#365B4D]" : "text-[#68716B]"
+            showMoreDrawer ||
+            nav === "ratecard" ||
+            nav === "payments" ||
+            nav === "brands" ||
+            nav === "assistant" ||
+            nav === "integrations" ||
+            nav === "account"
+              ? "text-[#843C48]"
+              : "text-[#77736C]"
           }`}
         >
           <MoreHorizontal className="h-4 w-4" />
@@ -526,31 +536,36 @@ export function CreatorKitApp({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-40 flex flex-col justify-end bg-[#202522]/40 md:hidden"
+          className="fixed inset-0 z-40 flex flex-col justify-end bg-[#292824]/35 md:hidden"
           onClick={() => setShowMoreDrawer(false)}
         >
           <div
-            className="rounded-t-2xl border-t border-[#E2E6E1] bg-[#FFFFFF] p-4 space-y-1.5"
+            className="rounded-t-[14px] border-t border-[#DED8CD] bg-[#FFFDF9] p-5 space-y-1.5"
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="px-2 pb-1 text-xs font-semibold text-[#68716B]">
-              More workspaces
-            </p>
+            <div className="flex items-center gap-2 px-2 pb-2 text-[11px] font-medium uppercase tracking-[0.12em] text-[#77736C]">
+              <Layers className="h-3.5 w-3.5" />
+              <span>Studio &amp; Settings</span>
+            </div>
             {(
               [
-                { id: "payments", label: "Payments" },
                 { id: "ratecard", label: "Rate Card" },
-                { id: "brands", label: "Brands" },
-                { id: "assistant", label: "Assistant Settings" },
+                { id: "payments", label: "Payments" },
+                { id: "brands", label: "Brand Relationships" },
+                { id: "assistant", label: "Assistant settings" },
                 { id: "integrations", label: "Integrations" },
-                { id: "account", label: "Account Settings" },
+                { id: "account", label: "Account settings" },
               ] as const
             ).map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => navigateTo(item.id)}
-                className="flex min-h-[44px] w-full items-center rounded-lg px-3 text-sm font-medium text-[#202522] hover:bg-[#E7EDE8]"
+                className={`flex min-h-[44px] w-full items-center rounded-[7px] px-3 text-sm font-medium ${
+                  nav === item.id
+                    ? "bg-[#EADADD] text-[#6B303A]"
+                    : "text-[#292824] hover:bg-[#EAE4D8]/60"
+                }`}
               >
                 {item.label}
               </button>
