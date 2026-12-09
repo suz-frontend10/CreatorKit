@@ -1,17 +1,54 @@
 @import "tailwindcss";
 
 :root {
-  --background: #09090b;
-  --foreground: #fafafa;
+  --ck-bg: #fafaf7;
+  --ck-surface: #ffffff;
+  --ck-surface-warm: #f0e9de;
+  --ck-accent: #365b4d;
+  --ck-accent-hover: #29483c;
+  --ck-accent-soft: #e7ede8;
+  --ck-text-primary: #202522;
+  --ck-text-secondary: #68716b;
+  --ck-border: #e2e6e1;
+  --ck-muted-sage: #879681;
+
+  --ck-success: #477a59;
+  --ck-success-soft: #e8f1eb;
+  --ck-warning: #b18a48;
+  --ck-warning-text: #7c5d26;
+  --ck-warning-soft: #f7f1e5;
+  --ck-error: #b85c5c;
+  --ck-error-text: #8c3b3b;
+  --ck-error-soft: #f9ecec;
+  --ck-info: #627c91;
+  --ck-info-soft: #ecf1f5;
 }
 
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--ck-bg);
+  color: var(--ck-text-primary);
+  font-family: "Inter", "Geist", ui-sans-serif, system-ui, -apple-system,
+    BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Subtle custom scrollbars for split panes */
+*:focus-visible {
+  outline: 2px solid var(--ck-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -20,9 +57,9 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(161, 161, 170, 0.25);
+  background: rgba(104, 113, 107, 0.28);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(161, 161, 170, 0.45);
+  background: rgba(104, 113, 107, 0.45);
 }

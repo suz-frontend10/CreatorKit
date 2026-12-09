@@ -1,10 +1,23 @@
-import type { CreatorProfile, DealTask, Message, Thread } from "./types";
+import type {
+  ApprovalRecord,
+  CreatorProfile,
+  DealTask,
+  Message,
+  Thread,
+} from "./types";
 
 function getTelegramConfig(): { botToken: string; chatId: string } | null {
   const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
   if (!botToken || !chatId) return null;
   return { botToken, chatId };
+}
+
+export function isAuthorizedTelegramChat(incomingChatId: unknown): boolean {
+  const cfg = getTelegramConfig();
+  if (!cfg) return false;
+  if (incomingChatId === undefined || incomingChatId === null) return false;
+  return String(incomingChatId).trim() === cfg.chatId;
 }
 
 function escapeHtml(value: string): string {
@@ -20,7 +33,7 @@ export async function sendTelegramMessage(
 ): Promise<{ sent: boolean; messageId?: number; error?: string }> {
   const cfg = getTelegramConfig();
   if (!cfg) {
-    return { sent: false, error: "Telegram not configured" };
+    return { sent: false, error: "Telegram is not configured." };
   }
 
   const url = `https://api.telegram.org/bot${cfg.botToken}/sendMessage`;
@@ -50,24 +63,36 @@ export async function answerTelegramCallback(
 ): Promise<void> {
   const cfg = getTelegramConfig();
   if (!cfg) return;
-  await fetch(`https://api.telegram.org/bot${cfg.botToken}/answerCallbackQuery`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      callback_query_id: callbackQueryId,
-      text,
-    }),
-  }).catch(() => undefined);
+  await fetch(
+    `https://api.telegram.org/bot${cfg.botToken}/answerCallbackQuery`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        callback_query_id: callbackQueryId,
+        text,
+      }),
+    }
+  ).catch(() => undefined);
 }
 
 export async function sendTelegramApprovalAlert(params: {
   thread: Thread;
   pendingMessage: Message;
+  approval: ApprovalRecord;
   profile: CreatorProfile;
 }): Promise<{ sent: boolean; error?: string }> {
-  const { thread, pendingMessage, profile } = params;
+  const { thread, pendingMessage, approval, profile } = params;
   const brand = thread.brandName || thread.senderName;
-  const sym = profile.currency === "INR" ? "₹" : "$";
+  const sym =
+    profile.currency === "INR"
+      ? "₹"
+      : profile.currency === "EUR"
+        ? "€"
+        : profile.currency === "GBP"
+          ? "£"
+          : "$";
+
   const offerText =
     thread.proposedBudget !== null
       ? `${sym}${thread.proposedBudget.toLocaleString()}`
@@ -76,44 +101,63 @@ export async function sendTelegramApprovalAlert(params: {
     thread.quotedTotal !== null
       ? `${sym}${thread.quotedTotal.toLocaleString()}`
       : "—";
+  const floorText =
+    thread.floorTotal !== null
+      ? `${sym}${thread.floorTotal.toLocaleString()}`
+      : "—";
+
+  const pricingLine = profile.sharePricingInTelegram
+    ? `<b>Offer:</b> ${escapeHtml(offerText)} | <b>Target Quote:</b> ${escapeHtml(quoteText)} | <b>Private Floor:</b> ${escapeHtml(floorText)}`
+    : `<b>Pricing details:</b> Hidden in Telegram (open CreatorKit to review)`;
+
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
 
   const text = [
-    `🔔 <b>Approval Needed — ${escapeHtml(brand)}</b> (${escapeHtml(thread.senderHandle)})`,
-    `<b>Offer:</b> ${escapeHtml(offerText)} | <b>AI Quote:</b> ${escapeHtml(quoteText)}`,
+    `<b>Approval Required — ${escapeHtml(brand)}</b> (${escapeHtml(thread.senderHandle)})`,
+    pricingLine,
     thread.deliverables.length
-      ? `<b>Scope:</b> ${escapeHtml(thread.deliverables.join(", "))}`
+      ? `<b>Deliverables:</b> ${escapeHtml(thread.deliverables.join(", "))}`
       : null,
     pendingMessage.approvalReason
-      ? `<b>Why paused:</b> ${escapeHtml(pendingMessage.approvalReason)}`
+      ? `<b>Reason:</b> ${escapeHtml(pendingMessage.approvalReason)}`
       : null,
     "",
-    `<b>Drafted DM Reply:</b>`,
+    `<b>Suggested Response:</b>`,
     `<i>${escapeHtml(pendingMessage.body)}</i>`,
     "",
-    `Reply to this message with changes (e.g. "Counter at ${sym}2,100") to re-draft. [thread:${thread.id}]`,
+    `Reply to this message with an edit instruction to regenerate a fresh draft (never auto-sends). [thread:${thread.id}]`,
   ]
     .filter((line) => line !== null)
     .join("\n");
 
-  return sendTelegramMessage(text, {
-    inline_keyboard: [
-      [
-        {
-          text: "✅ Approve & Send",
-          callback_data: `approve:${thread.id}`,
-        },
-        {
-          text: "⏸ Pause AI",
-          callback_data: `pause:${thread.id}`,
-        },
-      ],
-      [
-        {
-          text: "❌ Decline Collab",
-          callback_data: `decline:${thread.id}`,
-        },
-      ],
+  const keyboardRows: Array<Array<Record<string, string>>> = [
+    [
+      {
+        text: "Approve & Send",
+        callback_data: `approve:${approval.token}`,
+      },
+      {
+        text: "Pause Assistant",
+        callback_data: `pause:${approval.token}`,
+      },
     ],
+    [
+      {
+        text: "Decline Collaboration",
+        callback_data: `decline:${approval.token}`,
+      },
+    ],
+  ];
+
+  if (appUrl && /^https?:\/\//i.test(appUrl)) {
+    keyboardRows[1].push({
+      text: "Open in CreatorKit",
+      url: appUrl,
+    });
+  }
+
+  return sendTelegramMessage(text, {
+    inline_keyboard: keyboardRows,
   });
 }
 
@@ -140,12 +184,13 @@ export async function sendTelegramDeadlineReminders(
   }
 
   const lines = urgent.map((t) => {
-    const tag = (t.dueDate ?? "") < today ? "🚨 OVERDUE" : "📅 Due " + t.dueDate;
+    const tag =
+      (t.dueDate ?? "") < today ? "OVERDUE" : `Due ${t.dueDate}`;
     return `• <b>${escapeHtml(t.brandName)}</b>: ${escapeHtml(t.title)} (${escapeHtml(tag)})`;
   });
 
   const res = await sendTelegramMessage(
-    `⏰ <b>CreatorKit Deliverable Deadlines</b>\n\n${lines.join("\n")}`
+    `<b>CreatorKit Upcoming Deadlines</b>\n\n${lines.join("\n")}`
   );
   return { sent: res.sent, count: urgent.length, error: res.error };
 }

@@ -6,6 +6,23 @@ export type DealStage =
   | "agreed"
   | "declined";
 
+export type DeliveryStatus =
+  | "not_started"
+  | "in_progress"
+  | "draft_submitted"
+  | "revision_requested"
+  | "approved"
+  | "published"
+  | "completed";
+
+export type PaymentStatus =
+  | "not_invoiced"
+  | "awaiting_deposit"
+  | "partially_paid"
+  | "awaiting_payment"
+  | "paid"
+  | "overdue";
+
 export type MessageIntent =
   | "brand_deal"
   | "collab_gifted"
@@ -22,22 +39,36 @@ export type MessageStatus =
   | "sent"
   | "rejected";
 
+export type PricingType = "fixed" | "percent";
+
+export type RateItemKind = "deliverable" | "addon";
+
 export interface CreatorProfile {
   id: number;
   handle: string;
   displayName: string;
+  email: string;
   niche: string;
   followers: number;
   avgReelViews: number;
   engagementRate: number;
   currency: string;
+  timezone: string;
+  preferredLanguage: string;
+  formality: "casual" | "balanced" | "formal";
+  greetingStyle: string;
   voiceTone: string;
+  negotiationStyle: string;
   paymentTerms: string;
+  preferredCategories: string[];
   disallowedCategories: string[];
+  customPrompt: string;
   autoReplyInitialQualification: boolean;
   autoReplyNonDeals: boolean;
   acceptGiftedCollabs: boolean;
   barterMinValue: number;
+  sharePricingInTelegram: boolean;
+  rateCardVersion: number;
   updatedAt: string;
 }
 
@@ -45,8 +76,11 @@ export interface RateCardItem {
   id: string;
   name: string;
   code: string;
-  targetPrice: number;
+  kind: RateItemKind;
+  pricingType: PricingType;
+  targetPrice: number; // In major currency units or percentage points when pricingType === 'percent'
   floorPrice: number;
+  currency: string;
   unit: string;
   description: string;
   enabled: boolean;
@@ -55,56 +89,86 @@ export interface RateCardItem {
 export interface ExtractedDealInfo {
   brandName: string | null;
   contactEmail: string | null;
+  collaborationType: string | null;
+  campaignObjective: string | null;
   deliverables: string[];
   proposedBudget: number | null;
   usageRightsRequested: string | null;
   exclusivityRequested: string | null;
   timeline: string | null;
+  confirmedDeadlineDate: string | null; // YYYY-MM-DD only when explicitly confirmed
+  revisionsRequested: number | null;
+  rushRequested: boolean;
+  rawFootageRequested: boolean;
+  missingRequirements: string[];
   stage: DealStage;
+}
+
+export interface PricingBreakdown {
+  currency: string;
+  baseMinor: number;
+  addonMinor: number;
+  targetTotal: number;
+  floorTotal: number;
+  brandOffer: number | null;
+  gapFromTarget: number | null;
+  gapFromFloor: number | null;
+  lineItems: Array<{
+    label: string;
+    quantity: number;
+    targetAmount: number;
+    floorAmount: number;
+  }>;
+}
+
+export interface ApprovalRecord {
+  id: string;
+  token: string;
+  creatorId: number;
+  threadId: string;
+  messageId: string;
+  messageHash: string;
+  dealRevision: number;
+  rateCardVersion: number;
+  status: "pending" | "approved" | "invalidated" | "expired";
+  expiresAt: string;
+  consumedAt: string | null;
+  createdAt: string;
 }
 
 export interface Thread {
   id: string;
+  creatorId: number;
+  brandId: string | null;
   igSenderId: string;
   senderHandle: string;
   senderName: string;
   brandName: string | null;
   contactEmail: string | null;
+  collaborationType: string | null;
+  campaignObjective: string | null;
   intent: MessageIntent;
   stage: DealStage;
+  deliveryStatus: DeliveryStatus;
+  paymentStatus: PaymentStatus;
   deliverables: string[];
   proposedBudget: number | null;
   quotedTotal: number | null;
+  floorTotal: number | null;
   agreedTotal: number | null;
+  currency: string;
   usageRightsRequested: string | null;
   exclusivityRequested: string | null;
   timeline: string | null;
+  paymentTerms: string | null;
+  missingRequirements: string[];
+  dealRevision: number;
   requiresApproval: boolean;
   aiPaused: boolean;
+  archived: boolean;
+  lastBrandMessageAt: string | null;
   lastMessagePreview: string;
   source: "instagram" | "simulator";
-  createdAt: string;
-  updatedAt: string;
-}
-
-export type DealTaskCategory =
-  | "contract"
-  | "brief"
-  | "draft_due"
-  | "post_live"
-  | "payment"
-  | "rights_end"
-  | "custom";
-
-export interface DealTask {
-  id: string;
-  threadId: string;
-  brandName: string;
-  title: string;
-  category: DealTaskCategory;
-  dueDate: string | null; // YYYY-MM-DD
-  completed: boolean;
-  notes: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -125,6 +189,81 @@ export interface Message {
 
 export interface ThreadWithMessages extends Thread {
   messages: Message[];
+  activeApproval: ApprovalRecord | null;
+}
+
+export type DealTaskCategory =
+  | "contract"
+  | "brief"
+  | "draft_due"
+  | "brand_review"
+  | "post_live"
+  | "invoice"
+  | "payment"
+  | "rights_end"
+  | "custom";
+
+export interface DealTask {
+  id: string;
+  threadId: string;
+  brandName: string;
+  title: string;
+  category: DealTaskCategory;
+  dueDate: string | null; // YYYY-MM-DD
+  isContractual: boolean;
+  completed: boolean;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentRecord {
+  id: string;
+  threadId: string;
+  brandName: string;
+  kind: "deposit" | "partial" | "final" | "full";
+  amount: number;
+  currency: string;
+  invoiceReference: string | null;
+  dueDate: string | null;
+  paidAt: string | null;
+  status: "pending" | "paid" | "overdue";
+  verificationSource: "creator_marked";
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BrandRecord {
+  id: string;
+  name: string;
+  handle: string;
+  contactName: string | null;
+  contactEmail: string | null;
+  category: string | null;
+  communicationPreferences: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BrandSummary extends BrandRecord {
+  dealCount: number;
+  agreedDealCount: number;
+  totalAgreedValue: number;
+  lastAgreedRate: number | null;
+  lastDeliverables: string[];
+  paidCount: number;
+  overdueCount: number;
+  activeThreadIds: string[];
+}
+
+export interface ActivityEvent {
+  id: string;
+  threadId: string;
+  actor: "creator" | "assistant" | "brand" | "system";
+  summary: string;
+  createdAt: string;
 }
 
 export interface AgentDecision {
@@ -135,8 +274,22 @@ export interface AgentDecision {
   suggestedReply: string;
   strategyNotes: string;
   quotedTotal: number | null;
+  floorTotal: number | null;
+  pricingBreakdown: PricingBreakdown | null;
   extractedDeal: ExtractedDealInfo;
-  provider: "gemini" | "demo";
+  provider: "gemini" | "fallback";
+}
+
+export interface IntegrationItemStatus {
+  status:
+    | "connected"
+    | "not_connected"
+    | "action_required"
+    | "permission_restricted"
+    | "connection_expired";
+  label: string;
+  detail: string;
+  actionHint?: string;
 }
 
 export interface IntegrationStatus {
@@ -146,4 +299,15 @@ export interface IntegrationStatus {
   metaVerifyTokenSet: boolean;
   metaAppSecretSet: boolean;
   telegramConfigured: boolean;
+  instagram: IntegrationItemStatus;
+  telegram: IntegrationItemStatus;
+  gemini: IntegrationItemStatus;
+}
+
+export interface CreatorSession {
+  creatorId: number;
+  handle: string;
+  displayName: string;
+  email: string;
+  isDemoWorkspace: boolean;
 }

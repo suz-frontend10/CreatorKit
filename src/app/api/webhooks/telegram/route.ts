@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCreatorProfile, updateThread } from "@/lib/db";
+import {
+  getApprovalByToken,
+  getCreatorProfile,
+  markWebhookProcessedIfNew,
+  updateThread,
+} from "@/lib/db";
 import {
   answerTelegramCallback,
+  isAuthorizedTelegramChat,
   sendTelegramApprovalAlert,
   sendTelegramMessage,
 } from "@/lib/telegram";
@@ -15,7 +21,7 @@ export async function POST(req: NextRequest) {
   const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
   if (expectedSecret) {
     const headerSecret = req.headers.get("x-telegram-bot-api-secret-token");
-    if (headerSecret && headerSecret !== expectedSecret) {
+    if (headerSecret !== expectedSecret) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
   }
@@ -27,63 +33,121 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  // 1. Handle inline button clicks
+  // Deduplicate Telegram update deliveries
+  if (typeof update.update_id === "number") {
+    const isNew = markWebhookProcessedIfNew(
+      `tg_upd_${update.update_id}`,
+      "telegram"
+    );
+    if (!isNew) {
+      return NextResponse.json({ ok: true, duplicate: true });
+    }
+  }
+
+  // 1. Handle inline button callbacks with verified chat & single-use approval token
   const callback = update.callback_query as
-    | { id?: string; data?: string }
+    | {
+        id?: string;
+        data?: string;
+        message?: { chat?: { id?: number | string } };
+      }
     | undefined;
+
   if (callback?.id && callback.data) {
-    const [action, threadId] = callback.data.split(":");
-    if (!threadId) {
-      await answerTelegramCallback(callback.id, "Missing thread ID.");
+    if (!isAuthorizedTelegramChat(callback.message?.chat?.id)) {
+      await answerTelegramCallback(callback.id, "Unauthorized Telegram account.");
+      return NextResponse.json({ error: "Unauthorized chat" }, { status: 403 });
+    }
+
+    const [action, token] = callback.data.split(":");
+    if (!token) {
+      await answerTelegramCallback(callback.id, "Invalid approval token.");
       return NextResponse.json({ ok: true });
+    }
+
+    const approval = getApprovalByToken(token);
+    if (!approval) {
+      await answerTelegramCallback(
+        callback.id,
+        "This approval link is no longer valid."
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    if (approval.status !== "pending") {
+      await answerTelegramCallback(
+        callback.id,
+        `Already ${approval.status}. No duplicate action taken.`
+      );
+      return NextResponse.json({ ok: true, alreadyProcessed: true });
     }
 
     try {
       if (action === "approve") {
-        const res = await approvePendingReply({ threadId });
-        await answerTelegramCallback(callback.id, "Reply sent!");
-        await sendTelegramMessage(
-          `✅ Sent to <b>${res.thread.brandName || res.thread.senderName}</b> (${res.thread.senderHandle}).`
-        );
+        const res = await approvePendingReply({
+          threadId: approval.threadId,
+          messageId: approval.messageId,
+          approvalToken: token,
+        });
+        if (res.blockedByWindow) {
+          await answerTelegramCallback(
+            callback.id,
+            "24h Instagram window expired — draft preserved in CreatorKit."
+          );
+          await sendTelegramMessage(
+            `<b>Action Required</b>: Instagram 24h window expired for <b>${res.thread.brandName || res.thread.senderName}</b>. Open CreatorKit to copy the draft.`
+          );
+        } else {
+          await answerTelegramCallback(callback.id, "Approved and sent.");
+          await sendTelegramMessage(
+            `Sent reply to <b>${res.thread.brandName || res.thread.senderName}</b> (${res.thread.senderHandle}).`
+          );
+        }
       } else if (action === "pause") {
-        const updated = updateThread(threadId, {
+        const updated = updateThread(approval.threadId, {
           aiPaused: true,
           requiresApproval: false,
         });
-        await answerTelegramCallback(callback.id, "AI paused for this chat.");
+        await answerTelegramCallback(callback.id, "Assistant paused.");
         await sendTelegramMessage(
-          `⏸ AI paused for <b>${updated.brandName || updated.senderName}</b>.`
+          `Assistant paused for <b>${updated.brandName || updated.senderName}</b>.`
         );
       } else if (action === "decline") {
         const res = await declineDealThread({
-          threadId,
+          threadId: approval.threadId,
           sendPoliteDecline: true,
         });
-        await answerTelegramCallback(callback.id, "Collab declined politely.");
+        await answerTelegramCallback(callback.id, "Collaboration declined.");
         await sendTelegramMessage(
-          `❌ Sent polite pass to <b>${res.thread.brandName || res.thread.senderName}</b>.`
+          `Declined collaboration with <b>${res.thread.brandName || res.thread.senderName}</b>.`
         );
       }
     } catch (err) {
       await answerTelegramCallback(
         callback.id,
-        err instanceof Error ? err.message : "Action failed"
+        err instanceof Error ? err.message : "Could not complete action."
       );
     }
 
     return NextResponse.json({ ok: true });
   }
 
-  // 2. Handle reply-to-message instructions for re-drafting
+  // 2. Natural-language edit instructions regenerate a fresh draft (never auto-sends)
   const message = update.message as
     | {
         text?: string;
+        chat?: { id?: number | string };
         reply_to_message?: { text?: string };
       }
     | undefined;
 
   if (message?.text && message.reply_to_message?.text) {
-    const match = message.reply_to_message.text.match(/\[thread:(thr_[a-zA-Z0-9_-]+)\]/);
+    if (!isAuthorizedTelegramChat(message.chat?.id)) {
+      return NextResponse.json({ error: "Unauthorized chat" }, { status: 403 });
+    }
+    const match = message.reply_to_message.text.match(
+      /\[thread:(thr_[a-zA-Z0-9_-]+)\]/
+    );
     if (match?.[1]) {
       const threadId = match[1];
       try {
@@ -91,14 +155,18 @@ export async function POST(req: NextRequest) {
           threadId,
           creatorGuidance: message.text.trim(),
         });
-        await sendTelegramApprovalAlert({
-          thread: regen.thread,
-          pendingMessage: regen.draftMessage,
-          profile: getCreatorProfile(),
-        });
+        const approval = regen.thread.activeApproval;
+        if (approval) {
+          await sendTelegramApprovalAlert({
+            thread: regen.thread,
+            pendingMessage: regen.draftMessage,
+            approval,
+            profile: getCreatorProfile(),
+          });
+        }
       } catch (err) {
         await sendTelegramMessage(
-          `⚠️ Could not regenerate draft: ${err instanceof Error ? err.message : "error"}`
+          `Could not update draft: ${err instanceof Error ? err.message : "error"}`
         );
       }
     }

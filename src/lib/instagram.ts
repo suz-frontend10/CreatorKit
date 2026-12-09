@@ -11,16 +11,90 @@ export interface ParsedInstagramDm {
 }
 
 export function getIntegrationStatus(): IntegrationStatus {
+  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const geminiModel = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+  const instagramToken = process.env.INSTAGRAM_ACCESS_TOKEN?.trim();
+  const metaVerifyTokenSet = Boolean(process.env.META_VERIFY_TOKEN?.trim());
+  const metaAppSecretSet = Boolean(process.env.META_APP_SECRET?.trim());
+  const tgToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const tgChat = process.env.TELEGRAM_CHAT_ID?.trim();
+  const telegramConfigured = Boolean(tgToken && tgChat);
+
+  const instagram = instagramToken
+    ? metaAppSecretSet
+      ? {
+          status: "connected" as const,
+          label: "Connected",
+          detail:
+            "Instagram Graph API token and webhook signature verification are configured. Meta App Review is required for external brand accounts in production.",
+        }
+      : {
+          status: "action_required" as const,
+          label: "Action required",
+          detail:
+            "Instagram token is set, but META_APP_SECRET is missing so incoming webhook signatures are not enforced.",
+          actionHint:
+            "Add META_APP_SECRET from your Meta App Dashboard before enabling live production traffic.",
+        }
+    : {
+        status: "not_connected" as const,
+        label: "Not connected",
+        detail:
+          "Official Instagram Professional account credentials are not configured. Inbound testing runs in local demonstration mode.",
+        actionHint:
+          "Connect a Meta Instagram Professional account with instagram_basic and instagram_manage_messages permissions.",
+      };
+
+  const telegram = telegramConfigured
+    ? {
+        status: "connected" as const,
+        label: "Connected",
+        detail:
+          "Telegram bot token and creator chat ID are configured for mobile approval notifications.",
+      }
+    : tgToken || tgChat
+      ? {
+          status: "action_required" as const,
+          label: "Action required",
+          detail:
+            "Telegram configuration is incomplete. Both TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required.",
+          actionHint:
+            "Provide both your Telegram bot token and verified creator chat ID.",
+        }
+      : {
+          status: "not_connected" as const,
+          label: "Not connected",
+          detail:
+            "Mobile Telegram approvals are optional and currently disabled. All approvals remain available in the Inbox.",
+          actionHint:
+            "Create a bot with @BotFather and add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to enable phone approvals.",
+        };
+
+  const gemini = geminiConfigured
+    ? {
+        status: "connected" as const,
+        label: "Connected",
+        detail: `Configured to use ${geminiModel} for requirement extraction and reply drafting. Pricing remains deterministic.`,
+      }
+    : {
+        status: "not_connected" as const,
+        label: "Not connected",
+        detail:
+          "No Gemini API key configured. The assistant uses deterministic fallback drafting and extraction without external AI calls.",
+        actionHint:
+          "Add GEMINI_API_KEY in server environment variables to enable live Gemini drafting.",
+      };
+
   return {
-    geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-    geminiModel: process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash",
-    instagramConfigured: Boolean(process.env.INSTAGRAM_ACCESS_TOKEN?.trim()),
-    metaVerifyTokenSet: Boolean(process.env.META_VERIFY_TOKEN?.trim()),
-    metaAppSecretSet: Boolean(process.env.META_APP_SECRET?.trim()),
-    telegramConfigured: Boolean(
-      process.env.TELEGRAM_BOT_TOKEN?.trim() &&
-        process.env.TELEGRAM_CHAT_ID?.trim()
-    ),
+    geminiConfigured,
+    geminiModel,
+    instagramConfigured: Boolean(instagramToken),
+    metaVerifyTokenSet,
+    metaAppSecretSet,
+    telegramConfigured,
+    instagram,
+    telegram,
+    gemini,
   };
 }
 
@@ -31,7 +105,6 @@ export function verifyMetaSignature(
 ): boolean {
   const secret = appSecret?.trim();
   if (!secret) {
-    // Signature verification is optional when META_APP_SECRET is not configured.
     return true;
   }
   if (!signatureHeader || !signatureHeader.startsWith("sha256=")) {
@@ -107,9 +180,11 @@ export async function sendInstagramDm(
   const token = process.env.INSTAGRAM_ACCESS_TOKEN?.trim();
   if (!token) {
     return {
-      delivered: true,
+      delivered: false,
       channel: "simulator",
-      externalMessageId: `sim_out_${crypto.randomUUID().slice(0, 8)}`,
+      externalMessageId: null,
+      warning:
+        "Instagram account is not connected. Reply was saved locally — copy and send manually or connect Instagram in Integrations.",
     };
   }
 
@@ -134,7 +209,7 @@ export async function sendInstagramDm(
       delivered: false,
       channel: "instagram",
       externalMessageId: null,
-      warning: `Meta Graph API error (${response.status}): ${errorText}`,
+      warning: `Could not send through Instagram (${response.status}). Please send manually or reconnect your account. (${errorText.slice(0, 120)})`,
     };
   }
 

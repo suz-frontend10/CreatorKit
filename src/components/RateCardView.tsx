@@ -1,8 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Save, Trash2 } from "lucide-react";
-import type { CreatorProfile, RateCardItem } from "@/lib/types";
+import { Eye, Lock, Plus, Trash2 } from "lucide-react";
+import type {
+  CreatorProfile,
+  PricingType,
+  RateCardItem,
+  RateItemKind,
+} from "@/lib/types";
+import { formatMoney } from "./shared";
 
 interface RateCardViewProps {
   profile: CreatorProfile;
@@ -15,89 +21,73 @@ export function RateCardView({
   rateCard,
   onRefresh,
 }: RateCardViewProps) {
-  const [form, setForm] = useState<CreatorProfile>(profile);
-  const [disallowedText, setDisallowedText] = useState(
-    profile.disallowedCategories.join(", ")
-  );
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [showPublicPreview, setShowPublicPreview] = useState(false);
+  const [publicData, setPublicData] = useState<{
+    items: Array<{
+      id: string;
+      name: string;
+      rate: number;
+      pricingType: string;
+      currency: string;
+      unit: string;
+      description: string;
+    }>;
+  } | null>(null);
 
-  const [newRate, setNewRate] = useState({
+  const [newItem, setNewItem] = useState({
     name: "",
     code: "",
-    targetPrice: 500,
-    floorPrice: 350,
+    kind: "deliverable" as RateItemKind,
+    pricingType: "fixed" as PricingType,
+    targetPrice: 10000,
+    floorPrice: 7500,
+    currency: profile.currency,
     unit: "per deliverable",
     description: "",
   });
 
-  async function saveProfile(e: React.FormEvent) {
-    e.preventDefault();
-    setSavingProfile(true);
-    setSaveNotice(null);
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          profile: {
-            handle: form.handle,
-            displayName: form.displayName,
-            niche: form.niche,
-            followers: Number(form.followers),
-            avgReelViews: Number(form.avgReelViews),
-            engagementRate: Number(form.engagementRate),
-            currency: form.currency,
-            voiceTone: form.voiceTone,
-            paymentTerms: form.paymentTerms,
-            disallowedCategories: disallowedText
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean),
-            autoReplyInitialQualification: form.autoReplyInitialQualification,
-            autoReplyNonDeals: form.autoReplyNonDeals,
-            acceptGiftedCollabs: form.acceptGiftedCollabs,
-            barterMinValue: Number(form.barterMinValue),
-          },
-        }),
-      });
-      if (!res.ok) throw new Error("Failed to save creator profile");
-      await onRefresh();
-      setSaveNotice("Creator profile & guardrails saved.");
-    } catch (err) {
-      setSaveNotice(err instanceof Error ? err.message : "Error saving");
-    } finally {
-      setSavingProfile(false);
-    }
-  }
-
   async function saveRateItem(item: RateCardItem) {
-    await fetch("/api/settings", {
+    setError(null);
+    const res = await fetch("/api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ upsertRateItem: item }),
     });
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error || "Could not save rate item.");
+      return;
+    }
     await onRefresh();
   }
 
   async function addRateItem(e: React.FormEvent) {
     e.preventDefault();
-    if (!newRate.name.trim() || !newRate.code.trim()) return;
-    await fetch("/api/settings", {
+    setError(null);
+    const res = await fetch("/api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         upsertRateItem: {
-          ...newRate,
+          ...newItem,
           enabled: true,
         },
       }),
     });
-    setNewRate({
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error || "Could not add rate card item.");
+      return;
+    }
+    setNewItem({
       name: "",
       code: "",
-      targetPrice: 500,
-      floorPrice: 350,
+      kind: "deliverable",
+      pricingType: "fixed",
+      targetPrice: 10000,
+      floorPrice: 7500,
+      currency: profile.currency,
       unit: "per deliverable",
       description: "",
     });
@@ -113,284 +103,299 @@ export function RateCardView({
     await onRefresh();
   }
 
+  async function openPublicPreview() {
+    const res = await fetch("/api/rate-card/public");
+    if (res.ok) {
+      const data = await res.json();
+      setPublicData(data.rateCard);
+      setShowPublicPreview(true);
+    }
+  }
+
+  const deliverables = rateCard.filter((r) => r.kind === "deliverable");
+  const addons = rateCard.filter((r) => r.kind === "addon");
+
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-      {/* Left: Creator Persona & Hybrid Guardrails */}
-      <form
-        onSubmit={saveProfile}
-        className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5 lg:col-span-5"
-      >
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-zinc-100">
-            Creator Persona & Hybrid Guardrails
-          </h2>
-          <button
-            type="submit"
-            disabled={savingProfile}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
-          >
-            <Save className="h-3.5 w-3.5" />
-            {savingProfile ? "Saving..." : "Save Settings"}
-          </button>
-        </div>
-
-        {saveNotice && (
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
-            {saveNotice}
-          </div>
-        )}
-
-        <div className="grid grid-cols-2 gap-3 text-xs">
-          <label className="space-y-1">
-            <span className="text-zinc-400">Display Name</span>
-            <input
-              value={form.displayName}
-              onChange={(e) =>
-                setForm({ ...form, displayName: e.target.value })
-              }
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-zinc-100"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-zinc-400">Instagram Handle</span>
-            <input
-              value={form.handle}
-              onChange={(e) => setForm({ ...form, handle: e.target.value })}
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-zinc-100"
-            />
-          </label>
-          <label className="col-span-2 space-y-1">
-            <span className="text-zinc-400">Content Niche</span>
-            <input
-              value={form.niche}
-              onChange={(e) => setForm({ ...form, niche: e.target.value })}
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-zinc-100"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-zinc-400">Followers</span>
-            <input
-              type="number"
-              value={form.followers}
-              onChange={(e) =>
-                setForm({ ...form, followers: Number(e.target.value) })
-              }
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-zinc-100"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-zinc-400">Avg Reel Views</span>
-            <input
-              type="number"
-              value={form.avgReelViews}
-              onChange={(e) =>
-                setForm({ ...form, avgReelViews: Number(e.target.value) })
-              }
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-zinc-100"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-zinc-400">Engagement Rate (%)</span>
-            <input
-              type="number"
-              step="0.1"
-              value={form.engagementRate}
-              onChange={(e) =>
-                setForm({ ...form, engagementRate: Number(e.target.value) })
-              }
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-zinc-100"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-zinc-400">Currency</span>
-            <select
-              value={form.currency}
-              onChange={(e) => setForm({ ...form, currency: e.target.value })}
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-zinc-100"
-            >
-              <option value="USD">USD ($)</option>
-              <option value="INR">INR (₹)</option>
-              <option value="EUR">EUR (€)</option>
-              <option value="GBP">GBP (£)</option>
-            </select>
-          </label>
-        </div>
-
-        <label className="block space-y-1 text-xs">
-          <span className="text-zinc-400">Creator Voice & Tone</span>
-          <textarea
-            rows={2}
-            value={form.voiceTone}
-            onChange={(e) => setForm({ ...form, voiceTone: e.target.value })}
-            className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 text-zinc-100"
-          />
-        </label>
-
-        <label className="block space-y-1 text-xs">
-          <span className="text-zinc-400">Standard Payment Terms</span>
-          <input
-            value={form.paymentTerms}
-            onChange={(e) => setForm({ ...form, paymentTerms: e.target.value })}
-            className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-zinc-100"
-          />
-        </label>
-
-        <label className="block space-y-1 text-xs">
-          <span className="text-zinc-400">
-            Disallowed Brand Categories (comma-separated)
-          </span>
-          <input
-            value={disallowedText}
-            onChange={(e) => setDisallowedText(e.target.value)}
-            className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-zinc-100"
-          />
-        </label>
-
-        <div className="space-y-2.5 border-t border-zinc-800 pt-3 text-xs">
-          <p className="font-semibold text-zinc-300">Hybrid Automation Rules</p>
-          <label className="flex items-center justify-between gap-3">
-            <span className="text-zinc-300">
-              Auto-reply to initial brand qualification (no pricing quoted)
-            </span>
-            <input
-              type="checkbox"
-              checked={form.autoReplyInitialQualification}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  autoReplyInitialQualification: e.target.checked,
-                })
-              }
-              className="h-4 w-4 accent-fuchsia-500"
-            />
-          </label>
-          <label className="flex items-center justify-between gap-3">
-            <span className="text-zinc-300">
-              Auto-reply to friendly fan / non-deal DMs
-            </span>
-            <input
-              type="checkbox"
-              checked={form.autoReplyNonDeals}
-              onChange={(e) =>
-                setForm({ ...form, autoReplyNonDeals: e.target.checked })
-              }
-              className="h-4 w-4 accent-fuchsia-500"
-            />
-          </label>
-          <label className="flex items-center justify-between gap-3">
-            <span className="text-zinc-300">
-              Min product value for gifted-only collabs ({form.currency})
-            </span>
-            <input
-              type="number"
-              value={form.barterMinValue}
-              onChange={(e) =>
-                setForm({ ...form, barterMinValue: Number(e.target.value) })
-              }
-              className="w-24 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-right text-zinc-100"
-            />
-          </label>
-        </div>
-      </form>
-
-      {/* Right: Deliverable Rate Card */}
-      <div className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5 lg:col-span-7">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-100">
-            Deliverable Rate Card (Target vs Private Floor)
-          </h2>
-          <p className="mt-0.5 text-xs text-zinc-400">
-            The AI agent anchors quotes to your Target Rate and never accepts or
-            reveals your private Floor Price.
+          <h1 className="text-[28px] font-semibold tracking-tight text-[#202522]">
+            Rate Card
+          </h1>
+          <p className="text-sm text-[#68716B]">
+            Deterministic pricing anchors for deliverables and commercial
+            add-ons. Private floors are visible only to you.
           </p>
         </div>
 
-        <div className="space-y-3">
-          {rateCard.map((item) => (
-            <RateRow
-              key={item.id}
-              item={item}
-              currency={profile.currency}
-              onSave={saveRateItem}
-              onDelete={deleteRateItem}
-            />
-          ))}
-        </div>
-
-        <form
-          onSubmit={addRateItem}
-          className="rounded-xl border border-dashed border-zinc-700 bg-zinc-950/60 p-4 space-y-3"
+        <button
+          type="button"
+          onClick={openPublicPreview}
+          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] px-4 py-2 text-xs font-medium text-[#202522] hover:bg-[#F0E9DE]"
         >
-          <p className="text-xs font-semibold text-zinc-300">
-            Add Deliverable / Add-on
-          </p>
-          <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
-            <input
-              placeholder="Name (e.g. Link in Bio)"
-              value={newRate.name}
-              onChange={(e) => setNewRate({ ...newRate, name: e.target.value })}
-              className="col-span-2 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
-            />
-            <input
-              placeholder="Code (e.g. LINK_BIO)"
-              value={newRate.code}
-              onChange={(e) => setNewRate({ ...newRate, code: e.target.value })}
-              className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
-            />
-            <input
-              placeholder="Unit (e.g. per 30d)"
-              value={newRate.unit}
-              onChange={(e) => setNewRate({ ...newRate, unit: e.target.value })}
-              className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
-            />
-            <input
-              type="number"
-              placeholder="Target"
-              value={newRate.targetPrice}
-              onChange={(e) =>
-                setNewRate({ ...newRate, targetPrice: Number(e.target.value) })
-              }
-              className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
-            />
-            <input
-              type="number"
-              placeholder="Floor"
-              value={newRate.floorPrice}
-              onChange={(e) =>
-                setNewRate({ ...newRate, floorPrice: Number(e.target.value) })
-              }
-              className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
-            />
-            <input
-              placeholder="Short description"
-              value={newRate.description}
-              onChange={(e) =>
-                setNewRate({ ...newRate, description: e.target.value })
-              }
-              className="col-span-2 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
-            />
-          </div>
-          <button
-            type="submit"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add to Rate Card
-          </button>
-        </form>
+          <Eye className="h-4 w-4 text-[#365B4D]" />
+          Preview Brand-Facing Rate Card
+        </button>
       </div>
+
+      {error && (
+        <div className="rounded-lg border border-[#EBD2D2] bg-[#F9ECEC] px-4 py-2.5 text-xs text-[#8C3B3B]">
+          {error}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-6 lg:col-span-8">
+          <section className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 space-y-3">
+            <h2 className="text-[18px] font-semibold text-[#202522]">
+              Deliverables
+            </h2>
+            <div className="space-y-3">
+              {deliverables.map((item) => (
+                <RateRow
+                  key={item.id}
+                  item={item}
+                  onSave={saveRateItem}
+                  onDelete={deleteRateItem}
+                />
+              ))}
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 space-y-3">
+            <h2 className="text-[18px] font-semibold text-[#202522]">
+              Commercial add-ons
+            </h2>
+            <div className="space-y-3">
+              {addons.map((item) => (
+                <RateRow
+                  key={item.id}
+                  item={item}
+                  onSave={saveRateItem}
+                  onDelete={deleteRateItem}
+                />
+              ))}
+            </div>
+          </section>
+        </div>
+
+        {/* Add Custom Item */}
+        <div className="space-y-4 lg:col-span-4">
+          <form
+            onSubmit={addRateItem}
+            className="rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-5 space-y-3 text-xs"
+          >
+            <h2 className="text-[16px] font-semibold text-[#202522]">
+              Add deliverable or add-on
+            </h2>
+            <label className="block space-y-1">
+              <span className="text-[#68716B]">Name</span>
+              <input
+                required
+                placeholder="e.g. Extended Licensing (90d)"
+                value={newItem.name}
+                onChange={(e) =>
+                  setNewItem({ ...newItem, name: e.target.value })
+                }
+                className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="space-y-1">
+                <span className="text-[#68716B]">Category</span>
+                <select
+                  value={newItem.kind}
+                  onChange={(e) =>
+                    setNewItem({
+                      ...newItem,
+                      kind: e.target.value as RateItemKind,
+                    })
+                  }
+                  className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-2.5 py-2 text-sm text-[#202522]"
+                >
+                  <option value="deliverable">Deliverable</option>
+                  <option value="addon">Commercial add-on</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[#68716B]">Pricing type</span>
+                <select
+                  value={newItem.pricingType}
+                  onChange={(e) =>
+                    setNewItem({
+                      ...newItem,
+                      pricingType: e.target.value as PricingType,
+                    })
+                  }
+                  className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-2.5 py-2 text-sm text-[#202522]"
+                >
+                  <option value="fixed">Fixed amount</option>
+                  <option value="percent">% of base rate</option>
+                </select>
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="space-y-1">
+                <span className="text-[#68716B]">Code</span>
+                <input
+                  required
+                  placeholder="EXT_LICENSE"
+                  value={newItem.code}
+                  onChange={(e) =>
+                    setNewItem({ ...newItem, code: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[#68716B]">Currency</span>
+                <select
+                  value={newItem.currency}
+                  onChange={(e) =>
+                    setNewItem({ ...newItem, currency: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-2.5 py-2 text-sm text-[#202522]"
+                >
+                  <option value="INR">INR</option>
+                  <option value="USD">USD</option>
+                  <option value="EUR">EUR</option>
+                  <option value="GBP">GBP</option>
+                </select>
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="space-y-1">
+                <span className="text-[#68716B]">
+                  Target ({newItem.pricingType === "percent" ? "%" : newItem.currency})
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  value={newItem.targetPrice}
+                  onChange={(e) =>
+                    setNewItem({
+                      ...newItem,
+                      targetPrice: Number(e.target.value),
+                    })
+                  }
+                  className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[#68716B]">Private floor</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={newItem.floorPrice}
+                  onChange={(e) =>
+                    setNewItem({
+                      ...newItem,
+                      floorPrice: Number(e.target.value),
+                    })
+                  }
+                  className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#7C5D26]"
+                />
+              </label>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-[#68716B]">Unit label</span>
+              <input
+                value={newItem.unit}
+                onChange={(e) =>
+                  setNewItem({ ...newItem, unit: e.target.value })
+                }
+                className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[#68716B]">Notes</span>
+              <input
+                value={newItem.description}
+                onChange={(e) =>
+                  setNewItem({ ...newItem, description: e.target.value })
+                }
+                className="w-full rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] px-3 py-2 text-sm text-[#202522]"
+              />
+            </label>
+            <button
+              type="submit"
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#365B4D] px-4 py-2 text-sm font-medium text-white hover:bg-[#29483C]"
+            >
+              <Plus className="h-4 w-4" />
+              Add to Rate Card
+            </button>
+          </form>
+
+          <div className="rounded-xl border border-[#EADCC2] bg-[#F7F1E5] p-4 text-xs text-[#7C5D26] space-y-1">
+            <p className="flex items-center gap-1.5 font-semibold">
+              <Lock className="h-3.5 w-3.5" />
+              Private Floor Protection
+            </p>
+            <p>
+              Private floor rates are excluded from public rate-card endpoints,
+              outbound drafts, and AI prompts.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Public Rate Card Preview Modal */}
+      {showPublicPreview && publicData && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#202522]/40 p-4"
+        >
+          <div className="w-full max-w-lg rounded-xl border border-[#E2E6E1] bg-[#FFFFFF] p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#E2E6E1] pb-3">
+              <div>
+                <h2 className="text-[18px] font-semibold text-[#202522]">
+                  Brand-facing rate card preview
+                </h2>
+                <p className="text-xs text-[#68716B]">
+                  Only approved public target rates are included. Private floors
+                  are omitted.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPublicPreview(false)}
+                className="rounded-lg border border-[#E2E6E1] px-3 py-1.5 text-xs font-medium text-[#202522]"
+              >
+                Close
+              </button>
+            </div>
+            <div className="max-h-[60vh] overflow-y-auto divide-y divide-[#E2E6E1]">
+              {publicData.items.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between py-2.5 text-sm"
+                >
+                  <div>
+                    <p className="font-medium text-[#202522]">{item.name}</p>
+                    <p className="text-xs text-[#68716B]">{item.unit}</p>
+                  </div>
+                  <span className="font-semibold text-[#365B4D]">
+                    {item.pricingType === "percent"
+                      ? `+${item.rate}%`
+                      : formatMoney(item.rate, item.currency)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 function RateRow({
   item,
-  currency,
   onSave,
   onDelete,
 }: {
   item: RateCardItem;
-  currency: string;
   onSave: (item: RateCardItem) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
@@ -400,48 +405,50 @@ function RateRow({
   const dirty =
     draft.targetPrice !== item.targetPrice ||
     draft.floorPrice !== item.floorPrice ||
-    draft.enabled !== item.enabled ||
-    draft.name !== item.name;
+    draft.enabled !== item.enabled;
 
   return (
-    <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3.5 space-y-2">
+    <div className="rounded-lg border border-[#E2E6E1] bg-[#FAFAF7] p-3.5 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <label className="flex items-center gap-2.5">
           <input
             type="checkbox"
             checked={draft.enabled}
             onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-            className="h-4 w-4 accent-fuchsia-500"
+            className="h-4 w-4 accent-[#365B4D]"
           />
           <div>
-            <p className="text-xs font-semibold text-zinc-100">{draft.name}</p>
-            <p className="text-[11px] text-zinc-500">
-              {draft.code} · {draft.unit}
+            <p className="text-sm font-medium text-[#202522]">{draft.name}</p>
+            <p className="text-xs text-[#68716B]">
+              {draft.unit}
+              {draft.pricingType === "percent" ? " · Percentage add-on" : ""}
             </p>
           </div>
-        </div>
+        </label>
 
-        <div className="flex items-center gap-2 text-xs">
-          <label className="flex items-center gap-1 text-zinc-400">
-            Target ({currency})
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <label className="flex items-center gap-1.5 text-[#68716B]">
+            Target ({draft.pricingType === "percent" ? "%" : draft.currency})
             <input
               type="number"
+              min={0}
               value={draft.targetPrice}
               onChange={(e) =>
                 setDraft({ ...draft, targetPrice: Number(e.target.value) })
               }
-              className="w-20 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-right text-zinc-100"
+              className="w-24 rounded-lg border border-[#E2E6E1] bg-[#FFFFFF] px-2.5 py-1.5 text-right text-sm text-[#202522]"
             />
           </label>
-          <label className="flex items-center gap-1 text-zinc-400">
-            Floor
+          <label className="flex items-center gap-1.5 text-[#7C5D26]">
+            Floor (private)
             <input
               type="number"
+              min={0}
               value={draft.floorPrice}
               onChange={(e) =>
                 setDraft({ ...draft, floorPrice: Number(e.target.value) })
               }
-              className="w-20 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-right text-amber-200"
+              className="w-24 rounded-lg border border-[#EADCC2] bg-[#F7F1E5] px-2.5 py-1.5 text-right text-sm text-[#7C5D26]"
             />
           </label>
           {dirty && (
@@ -453,23 +460,23 @@ function RateRow({
                 await onSave(draft);
                 setSaving(false);
               }}
-              className="rounded-lg bg-fuchsia-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-fuchsia-500"
+              className="min-h-[34px] rounded-lg bg-[#365B4D] px-3 py-1 text-xs font-medium text-white hover:bg-[#29483C]"
             >
-              {saving ? "..." : "Save"}
+              {saving ? "Saving..." : "Save"}
             </button>
           )}
           <button
             type="button"
             onClick={() => onDelete(item.id)}
-            title="Remove rate item"
-            className="rounded-lg p-1 text-zinc-500 hover:bg-zinc-800 hover:text-rose-400"
+            aria-label={`Remove ${item.name}`}
+            className="rounded p-1.5 text-[#68716B] hover:text-[#8C3B3B]"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
       {draft.description && (
-        <p className="text-[11px] text-zinc-400 pl-6">{draft.description}</p>
+        <p className="pl-6 text-xs text-[#68716B]">{draft.description}</p>
       )}
     </div>
   );

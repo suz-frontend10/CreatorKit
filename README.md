@@ -1,33 +1,43 @@
-# CreatorKit — Instagram Creator AI Reply & Brand Deal Negotiation Agent
+# CreatorKit
 
-CreatorKit is a full-stack Next.js (TypeScript) web application that automates Instagram DM lead qualification and negotiates brand deals & collaborations using a **hybrid human-in-the-loop** workflow powered by **Google Gemini** and the **Meta Instagram Graph API**.
+CreatorKit is a creator-first personal business manager for Instagram content creators. It manages inbound brand inquiries, deterministic rate-card quotations, approval-gated commercial negotiations, collaboration checklists, deliverable calendars, payment tracking, and brand relationship history in one calm workspace.
 
-## Key Features
+## Core Capabilities
 
-- **Hybrid Negotiation Policy**:
-  - **Auto-Reply** to initial brand outreach (qualifying deliverables, timeline, usage rights, and budget) and friendly fan DMs.
-  - **Creator Approval Gate** before sending any message that quotes pricing, counters an offer, discusses paid usage/whitelisting or exclusivity, responds to gifted/barter offers, or confirms a deal.
-- **Rate Card & Guardrails**:
-  - Configure Target Rates and private Floor Prices per deliverable (`IG_REEL`, `IG_STORY_SET`, `IG_CAROUSEL`, `USAGE_30D`, `EXCLUSIVITY_30D`, or custom items).
-  - Set creator persona, voice/tone, payment terms, disallowed brand categories, and barter minimum value.
-- **Deal Pipeline & Inbox**:
-  - Unified DM inbox with private AI strategy notes, extracted deal sheet, inline draft editing, **Regenerate with Instruction**, and a 6-stage Deal Pipeline (`Lead` → `Qualifying` → `Quoted` → `Negotiating` → `Agreed` → `Declined`).
-- **Built-in DM Simulator & Meta Webhook Endpoint**:
-  - Works out of the box in **Offline Demo Mode** even without API keys.
-  - Ready-to-connect Meta Instagram Graph API webhook at `/api/webhooks/instagram` (`GET` challenge verification + `POST` HMAC-SHA256 signature verification & outbound DM delivery).
+- **Overview**: Displays active collaborations, pending approvals, creator-marked revenue received, outstanding payments, attention items, and upcoming deadlines.
+- **Inbox & Negotiation Review**: Unified conversation workspace with filters (`All`, `Needs review`, `Active negotiations`, `Paused`, `Archived`), contextual actions (`Approve and Send`, `Edit Draft`, `Pause Assistant` / `Resume Assistant`, `Decline Collaboration`), and a commercial review panel comparing the brand offer, target quotation, and creator-only private minimum.
+- **Deals & Collaboration Detail**: Six-stage negotiation pipeline (`Lead` → `Qualifying` → `Quoted` → `Negotiating` → `Agreed` → `Declined`) with separated `deliveryStatus` and `paymentStatus`, valid state transitions, explicit confirmation before moving to `Agreed`, and a dedicated detail view (`Overview`, `Conversation`, `Deliverables`, `Commercial terms`, `Payments`, `Activity history`).
+- **Calendar & Checklist**: Monthly calendar and chronological agenda tracking contractual vs. planning dates, plus context-aware checklist generation after explicit deal confirmation.
+- **Payments**: Creator-recorded invoice/deposit/partial/final ledger with overdue detection and approval-gated payment follow-up drafts.
+- **Rate Card**: INR-default (multi-currency configurable) deliverable and fixed/percentage add-on pricing with non-negative and `floor <= target` validation, plus a brand-facing public preview that strips private floor rates.
+- **Brands**: Persistent brand relationship memory recording past agreed rates, deliverables, payment status, and creator notes.
+- **Settings**: Assistant tone/language (including Telugu-English mixed) & custom instructions with live preview, honest integration status cards + sandbox tester, and creator account/session settings.
 
-## Quick Start
+## Local Development
 
 1. Install dependencies:
    ```bash
    npm install
    ```
-2. Copy `.env.example` to `.env.local` and optionally add your keys:
-   - `GEMINI_API_KEY` — Enables live Google Gemini negotiation reasoning (defaults to Offline Demo Mode if omitted).
-   - `META_VERIFY_TOKEN`, `META_APP_SECRET`, `INSTAGRAM_ACCESS_TOKEN`, `INSTAGRAM_ACCOUNT_ID` — Enables live Instagram DM receive/send via Meta Graph API.
-3. Run tests and start the app:
+2. Copy `.env.example` to `.env.local` and configure any optional external credentials:
+   - `GEMINI_API_KEY`, `GEMINI_MODEL` (optional; falls back to deterministic local extraction & drafting when unset)
+   - `META_VERIFY_TOKEN`, `META_APP_SECRET`, `INSTAGRAM_ACCESS_TOKEN`, `INSTAGRAM_ACCOUNT_ID` (required for live Meta Instagram Graph API DM send/receive)
+   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET` (optional; enables mobile approval alerts)
+   - `CREATORKIT_SESSION_SECRET` (optional; generated locally in `data/.session_secret` if omitted)
+3. Run tests, typecheck, and build:
    ```bash
    npm test
+   npx tsc --noEmit
+   npm run build
+   ```
+4. Start locally:
+   ```bash
    npm run dev
    ```
-4. Open `http://localhost:3000` in your browser.
+   Open `http://localhost:3000`. On the landing page, click **Get started** for the demonstration workspace, or sign in with the seeded local account (`ananya@creatorkit.local` / `creatorkit-demo`).
+
+## Documentation
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) — System architecture, data model, lifecycle separation, and security controls.
+- [DESIGN_PATTERNS.md](DESIGN_PATTERNS.md) — Applied pragmatic patterns and rationale.
+- [PRODUCT_READINESS_REPORT.md](PRODUCT_READINESS_REPORT.md) — Feature audit, verification results, external blockers, and pilot readiness assessment.
