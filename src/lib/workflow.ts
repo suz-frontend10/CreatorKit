@@ -125,7 +125,7 @@ export async function handleInboundDm(
     `Received message: "${cleanText.slice(0, 72)}${cleanText.length > 72 ? "..." : ""}"`
   );
 
-  const profile = await getCreatorProfile();
+  const profile = await getCreatorProfile(existingThread.creatorId);
 
   // Respect manual creator takeover, global pause, or manual-only automation mode
   if (
@@ -456,7 +456,7 @@ export async function approvePendingReply(input: {
     throw new Error("Conversation not found.");
   }
 
-  const profile = await getCreatorProfile();
+  const profile = await getCreatorProfile(full.creatorId);
   const pending = input.messageId
     ? full.messages.find(
         (m) => m.id === input.messageId && m.status === "pending_approval"
@@ -696,8 +696,8 @@ export async function regenerateDraftReply(input: {
 
   await rejectPendingMessagesForThread(full.id);
 
-  const profile = await getCreatorProfile();
-  const rateCard = await listRateCardItems();
+  const profile = await getCreatorProfile(full.creatorId);
+  const rateCard = await listRateCardItems(full.creatorId);
   const brandHistory = await getBrandHistoryForThread(full);
 
   const decision = await generateNegotiationDecision({
@@ -898,7 +898,7 @@ export async function draftPaymentFollowUp(input: {
 }> {
   const full = await getThreadWithMessages(input.threadId);
   if (!full) throw new Error("Collaboration not found.");
-  const profile = await getCreatorProfile();
+  const profile = await getCreatorProfile(full.creatorId);
   const payments = await listPayments(full.id);
   const targetPayment = input.paymentId
     ? payments.find((p) => p.id === input.paymentId)

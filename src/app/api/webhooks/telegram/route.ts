@@ -177,7 +177,7 @@ export async function POST(req: NextRequest) {
             thread: regen.thread,
             pendingMessage: regen.draftMessage,
             approval,
-            profile: await getCreatorProfile(),
+            profile: await getCreatorProfile(regen.thread.creatorId),
           });
         }
       } catch (err) {

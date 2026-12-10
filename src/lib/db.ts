@@ -5,6 +5,7 @@ import {
   closeDb,
   getDbClient,
   type DbClient,
+  type DbTx,
 } from "./dbClient";
 import type {
   ActivityEvent,
@@ -73,7 +74,7 @@ async function initSchemaAndSeed(client: DbClient): Promise<void> {
 
   await client.exec(`
     CREATE TABLE IF NOT EXISTS creator_accounts (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
+      id INTEGER PRIMARY KEY,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       session_version INTEGER NOT NULL DEFAULT 1,
@@ -82,7 +83,7 @@ async function initSchemaAndSeed(client: DbClient): Promise<void> {
     );
 
     CREATE TABLE IF NOT EXISTS creator_profile (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
+      id INTEGER PRIMARY KEY,
       handle TEXT NOT NULL,
       display_name TEXT NOT NULL,
       email TEXT NOT NULL DEFAULT 'creator@creatorkit.local',
@@ -122,7 +123,7 @@ async function initSchemaAndSeed(client: DbClient): Promise<void> {
       id TEXT PRIMARY KEY,
       creator_id INTEGER NOT NULL DEFAULT 1,
       name TEXT NOT NULL,
-      code TEXT NOT NULL UNIQUE,
+      code TEXT NOT NULL,
       kind TEXT NOT NULL DEFAULT 'deliverable',
       pricing_type TEXT NOT NULL DEFAULT 'fixed',
       target_price INTEGER NOT NULL,
@@ -130,7 +131,8 @@ async function initSchemaAndSeed(client: DbClient): Promise<void> {
       currency TEXT NOT NULL DEFAULT 'INR',
       unit TEXT NOT NULL,
       description TEXT NOT NULL,
-      enabled INTEGER NOT NULL DEFAULT 1
+      enabled INTEGER NOT NULL DEFAULT 1,
+      UNIQUE (creator_id, code)
     );
 
     CREATE TABLE IF NOT EXISTS brands (
@@ -401,6 +403,113 @@ async function initSchemaAndSeed(client: DbClient): Promise<void> {
   await ensureColumn(client, "deal_tasks", "is_contractual", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(client, "payments", "creator_id", "INTEGER NOT NULL DEFAULT 1");
 
+  // Relax legacy single-creator constraints on existing Postgres or SQLite databases
+  if (client.dialect === "postgres") {
+    await client.exec(`
+      ALTER TABLE creator_accounts DROP CONSTRAINT IF EXISTS creator_accounts_id_check;
+      ALTER TABLE creator_profile DROP CONSTRAINT IF EXISTS creator_profile_id_check;
+      ALTER TABLE rate_card_items DROP CONSTRAINT IF EXISTS rate_card_items_code_key;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_rate_card_creator_code ON rate_card_items(creator_id, code);
+    `);
+  } else {
+    const acctSqlRow = await client.get(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name='creator_accounts'"
+    );
+    if (String(acctSqlRow?.sql ?? "").includes("CHECK (id = 1)")) {
+      await client.exec(`
+        CREATE TABLE creator_accounts_v2 (
+          id INTEGER PRIMARY KEY,
+          email TEXT NOT NULL UNIQUE,
+          password_hash TEXT NOT NULL,
+          session_version INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO creator_accounts_v2 (id, email, password_hash, session_version, created_at, updated_at)
+        SELECT id, email, password_hash, session_version, created_at, updated_at FROM creator_accounts;
+        DROP TABLE creator_accounts;
+        ALTER TABLE creator_accounts_v2 RENAME TO creator_accounts;
+      `);
+    }
+    const profSqlRow = await client.get(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name='creator_profile'"
+    );
+    if (String(profSqlRow?.sql ?? "").includes("CHECK (id = 1)")) {
+      const profCols = await client.all("PRAGMA table_info(creator_profile)");
+      const colNames = profCols.map((c) => String(c.name)).join(", ");
+      await client.exec(`
+        CREATE TABLE creator_profile_v2 (
+          id INTEGER PRIMARY KEY,
+          handle TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          email TEXT NOT NULL DEFAULT 'creator@creatorkit.local',
+          niche TEXT NOT NULL,
+          followers INTEGER NOT NULL,
+          avg_reel_views INTEGER NOT NULL,
+          engagement_rate REAL NOT NULL,
+          currency TEXT NOT NULL DEFAULT 'INR',
+          timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+          preferred_language TEXT NOT NULL DEFAULT 'English',
+          formality TEXT NOT NULL DEFAULT 'balanced',
+          greeting_style TEXT NOT NULL DEFAULT 'Warm and concise',
+          voice_tone TEXT NOT NULL,
+          negotiation_style TEXT NOT NULL DEFAULT '',
+          payment_terms TEXT NOT NULL,
+          preferred_categories TEXT NOT NULL DEFAULT '[]',
+          disallowed_categories TEXT NOT NULL,
+          custom_prompt TEXT NOT NULL DEFAULT '',
+          automation_mode TEXT NOT NULL DEFAULT 'safe_auto',
+          global_ai_paused INTEGER NOT NULL DEFAULT 0,
+          onboarding_completed INTEGER NOT NULL DEFAULT 1,
+          auto_reply_initial_qualification INTEGER NOT NULL DEFAULT 1,
+          auto_reply_non_deals INTEGER NOT NULL DEFAULT 0,
+          accept_gifted_collabs INTEGER NOT NULL DEFAULT 0,
+          barter_min_value INTEGER NOT NULL DEFAULT 10000,
+          share_pricing_in_telegram INTEGER NOT NULL DEFAULT 1,
+          digest_enabled INTEGER NOT NULL DEFAULT 1,
+          quiet_hours_start TEXT NOT NULL DEFAULT '22:00',
+          quiet_hours_end TEXT NOT NULL DEFAULT '08:00',
+          quiet_hours_enabled INTEGER NOT NULL DEFAULT 0,
+          availability_json TEXT NOT NULL DEFAULT '{"workingDays":[1,2,3,4,5],"maxActiveCollabs":4,"bufferDays":2,"unavailableDates":[]}',
+          rate_card_version INTEGER NOT NULL DEFAULT 1,
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO creator_profile_v2 (${colNames}) SELECT ${colNames} FROM creator_profile;
+        DROP TABLE creator_profile;
+        ALTER TABLE creator_profile_v2 RENAME TO creator_profile;
+      `);
+    }
+    const rcSqlRow = await client.get(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name='rate_card_items'"
+    );
+    if (String(rcSqlRow?.sql ?? "").includes("code TEXT NOT NULL UNIQUE")) {
+      await client.exec(`
+        CREATE TABLE rate_card_items_v2 (
+          id TEXT PRIMARY KEY,
+          creator_id INTEGER NOT NULL DEFAULT 1,
+          name TEXT NOT NULL,
+          code TEXT NOT NULL,
+          kind TEXT NOT NULL DEFAULT 'deliverable',
+          pricing_type TEXT NOT NULL DEFAULT 'fixed',
+          target_price INTEGER NOT NULL,
+          floor_price INTEGER NOT NULL,
+          currency TEXT NOT NULL DEFAULT 'INR',
+          unit TEXT NOT NULL,
+          description TEXT NOT NULL,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          UNIQUE (creator_id, code)
+        );
+        INSERT INTO rate_card_items_v2 (id, creator_id, name, code, kind, pricing_type, target_price, floor_price, currency, unit, description, enabled)
+        SELECT id, creator_id, name, code, kind, pricing_type, target_price, floor_price, currency, unit, description, enabled FROM rate_card_items;
+        DROP TABLE rate_card_items;
+        ALTER TABLE rate_card_items_v2 RENAME TO rate_card_items;
+      `);
+    }
+    await client.exec(
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_rate_card_creator_code ON rate_card_items(creator_id, code)"
+    );
+  }
+
   const profileCurrencyRow = await client.get(
     "SELECT currency FROM creator_profile WHERE id = 1"
   );
@@ -480,6 +589,194 @@ function minutesAgo(mins: number): string {
   return new Date(Date.now() - mins * 60_000).toISOString();
 }
 
+const DEFAULT_RATE_CARD_TEMPLATES: Omit<RateCardItem, "creatorId">[] = [
+  {
+    id: "rc_reel",
+    name: "Instagram Reel",
+    code: "IG_REEL",
+    kind: "deliverable",
+    pricingType: "fixed",
+    targetPrice: 25000,
+    floorPrice: 18000,
+    currency: "INR",
+    unit: "per Reel (up to 60s)",
+    description: "Concept, scripting, filming, editing, caption & 1 revision round.",
+    enabled: true,
+  },
+  {
+    id: "rc_story_set",
+    name: "Instagram Story Set",
+    code: "IG_STORY_SET",
+    kind: "deliverable",
+    pricingType: "fixed",
+    targetPrice: 9000,
+    floorPrice: 6500,
+    currency: "INR",
+    unit: "per 3-5 frames with link sticker",
+    description: "Organic story sequence with brand mention and tracked CTA link.",
+    enabled: true,
+  },
+  {
+    id: "rc_story",
+    name: "Single Instagram Story",
+    code: "IG_STORY",
+    kind: "deliverable",
+    pricingType: "fixed",
+    targetPrice: 3500,
+    floorPrice: 2500,
+    currency: "INR",
+    unit: "per Story frame",
+    description: "Single story frame with tag and link sticker.",
+    enabled: true,
+  },
+  {
+    id: "rc_carousel",
+    name: "Instagram Carousel",
+    code: "IG_CAROUSEL",
+    kind: "deliverable",
+    pricingType: "fixed",
+    targetPrice: 16000,
+    floorPrice: 12000,
+    currency: "INR",
+    unit: "per multi-slide post",
+    description: "Editorial photography or educational multi-slide carousel.",
+    enabled: true,
+  },
+  {
+    id: "rc_static",
+    name: "Static Feed Post",
+    code: "IG_STATIC",
+    kind: "deliverable",
+    pricingType: "fixed",
+    targetPrice: 12000,
+    floorPrice: 9000,
+    currency: "INR",
+    unit: "per post",
+    description: "Single high-resolution feed post with caption.",
+    enabled: true,
+  },
+  {
+    id: "rc_ugc",
+    name: "UGC Video (No Posting)",
+    code: "UGC_VIDEO",
+    kind: "deliverable",
+    pricingType: "fixed",
+    targetPrice: 15000,
+    floorPrice: 11000,
+    currency: "INR",
+    unit: "per edited video",
+    description: "Brand-owned short-form video delivered without organic posting.",
+    enabled: true,
+  },
+  {
+    id: "rc_usage",
+    name: "Paid Ad Usage Rights",
+    code: "USAGE_30D",
+    kind: "addon",
+    pricingType: "fixed",
+    targetPrice: 10000,
+    floorPrice: 7000,
+    currency: "INR",
+    unit: "per 30 days",
+    description: "Brand permission to boost content across paid social ads.",
+    enabled: true,
+  },
+  {
+    id: "rc_whitelist",
+    name: "Whitelisting / Partnership Ads",
+    code: "WHITELISTING_30D",
+    kind: "addon",
+    pricingType: "fixed",
+    targetPrice: 12000,
+    floorPrice: 8500,
+    currency: "INR",
+    unit: "per 30 days",
+    description: "Running partnership ads directly through creator handle.",
+    enabled: true,
+  },
+  {
+    id: "rc_exclusivity",
+    name: "Category Exclusivity",
+    code: "EXCLUSIVITY_30D",
+    kind: "addon",
+    pricingType: "fixed",
+    targetPrice: 10000,
+    floorPrice: 7000,
+    currency: "INR",
+    unit: "per 30 days",
+    description: "No competing category sponsorships during exclusivity window.",
+    enabled: true,
+  },
+  {
+    id: "rc_revision",
+    name: "Additional Revision Round",
+    code: "EXTRA_REVISION",
+    kind: "addon",
+    pricingType: "fixed",
+    targetPrice: 3500,
+    floorPrice: 2500,
+    currency: "INR",
+    unit: "per extra round",
+    description: "Additional edit cycle beyond the included revision round.",
+    enabled: true,
+  },
+  {
+    id: "rc_rush",
+    name: "Rush Delivery (< 5 Days)",
+    code: "RUSH_DELIVERY",
+    kind: "addon",
+    pricingType: "percent",
+    targetPrice: 25,
+    floorPrice: 15,
+    currency: "INR",
+    unit: "% of base deliverable",
+    description: "Expedited turnaround under 5 business days.",
+    enabled: true,
+  },
+  {
+    id: "rc_raw",
+    name: "Raw Footage Buyout",
+    code: "RAW_FOOTAGE",
+    kind: "addon",
+    pricingType: "percent",
+    targetPrice: 30,
+    floorPrice: 20,
+    currency: "INR",
+    unit: "% of base deliverable",
+    description: "Delivery of unedited camera source clips.",
+    enabled: true,
+  },
+];
+
+async function seedStarterRateCardForCreator(
+  tx: DbTx,
+  creatorId: number,
+  currency = "INR"
+): Promise<void> {
+  const normalizedCurrency = currency.trim().toUpperCase() || "INR";
+  for (const item of DEFAULT_RATE_CARD_TEMPLATES) {
+    const id = creatorId === 1 ? item.id : `rc_${creatorId}_${item.code.toLowerCase()}`;
+    await tx.run(
+      `INSERT INTO rate_card_items (id, creator_id, name, code, kind, pricing_type, target_price, floor_price, currency, unit, description, enabled)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+      [
+        id,
+        creatorId,
+        item.name,
+        item.code,
+        item.kind,
+        item.pricingType,
+        item.targetPrice,
+        item.floorPrice,
+        normalizedCurrency,
+        item.unit,
+        item.description,
+        item.enabled ? 1 : 0,
+      ]
+    );
+  }
+}
+
 async function seedIfEmpty(client: DbClient): Promise<void> {
   const now = new Date().toISOString();
 
@@ -541,184 +838,7 @@ async function seedIfEmpty(client: DbClient): Promise<void> {
 
   const rateRow = await client.get("SELECT COUNT(*) as cnt FROM rate_card_items");
   if (Number(rateRow?.cnt ?? 0) === 0) {
-    const defaultRates: Omit<RateCardItem, "creatorId">[] = [
-      {
-        id: "rc_reel",
-        name: "Instagram Reel",
-        code: "IG_REEL",
-        kind: "deliverable",
-        pricingType: "fixed",
-        targetPrice: 25000,
-        floorPrice: 18000,
-        currency: "INR",
-        unit: "per Reel (up to 60s)",
-        description: "Concept, scripting, filming, editing, caption & 1 revision round.",
-        enabled: true,
-      },
-      {
-        id: "rc_story_set",
-        name: "Instagram Story Set",
-        code: "IG_STORY_SET",
-        kind: "deliverable",
-        pricingType: "fixed",
-        targetPrice: 9000,
-        floorPrice: 6500,
-        currency: "INR",
-        unit: "per 3-5 frames with link sticker",
-        description: "Organic story sequence with brand mention and tracked CTA link.",
-        enabled: true,
-      },
-      {
-        id: "rc_story",
-        name: "Single Instagram Story",
-        code: "IG_STORY",
-        kind: "deliverable",
-        pricingType: "fixed",
-        targetPrice: 3500,
-        floorPrice: 2500,
-        currency: "INR",
-        unit: "per Story frame",
-        description: "Single story frame with tag and link sticker.",
-        enabled: true,
-      },
-      {
-        id: "rc_carousel",
-        name: "Instagram Carousel",
-        code: "IG_CAROUSEL",
-        kind: "deliverable",
-        pricingType: "fixed",
-        targetPrice: 16000,
-        floorPrice: 12000,
-        currency: "INR",
-        unit: "per multi-slide post",
-        description: "Editorial photography or educational multi-slide carousel.",
-        enabled: true,
-      },
-      {
-        id: "rc_static",
-        name: "Static Feed Post",
-        code: "IG_STATIC",
-        kind: "deliverable",
-        pricingType: "fixed",
-        targetPrice: 12000,
-        floorPrice: 9000,
-        currency: "INR",
-        unit: "per post",
-        description: "Single high-resolution feed post with caption.",
-        enabled: true,
-      },
-      {
-        id: "rc_ugc",
-        name: "UGC Video (No Posting)",
-        code: "UGC_VIDEO",
-        kind: "deliverable",
-        pricingType: "fixed",
-        targetPrice: 15000,
-        floorPrice: 11000,
-        currency: "INR",
-        unit: "per edited video",
-        description: "Brand-owned short-form video delivered without organic posting.",
-        enabled: true,
-      },
-      {
-        id: "rc_usage",
-        name: "Paid Ad Usage Rights",
-        code: "USAGE_30D",
-        kind: "addon",
-        pricingType: "fixed",
-        targetPrice: 10000,
-        floorPrice: 7000,
-        currency: "INR",
-        unit: "per 30 days",
-        description: "Brand permission to boost content across paid social ads.",
-        enabled: true,
-      },
-      {
-        id: "rc_whitelist",
-        name: "Whitelisting / Partnership Ads",
-        code: "WHITELISTING_30D",
-        kind: "addon",
-        pricingType: "fixed",
-        targetPrice: 12000,
-        floorPrice: 8500,
-        currency: "INR",
-        unit: "per 30 days",
-        description: "Running partnership ads directly through creator handle.",
-        enabled: true,
-      },
-      {
-        id: "rc_exclusivity",
-        name: "Category Exclusivity",
-        code: "EXCLUSIVITY_30D",
-        kind: "addon",
-        pricingType: "fixed",
-        targetPrice: 10000,
-        floorPrice: 7000,
-        currency: "INR",
-        unit: "per 30 days",
-        description: "No competing category sponsorships during exclusivity window.",
-        enabled: true,
-      },
-      {
-        id: "rc_revision",
-        name: "Additional Revision Round",
-        code: "EXTRA_REVISION",
-        kind: "addon",
-        pricingType: "fixed",
-        targetPrice: 3500,
-        floorPrice: 2500,
-        currency: "INR",
-        unit: "per extra round",
-        description: "Additional edit cycle beyond the included revision round.",
-        enabled: true,
-      },
-      {
-        id: "rc_rush",
-        name: "Rush Delivery (< 5 Days)",
-        code: "RUSH_DELIVERY",
-        kind: "addon",
-        pricingType: "percent",
-        targetPrice: 25,
-        floorPrice: 15,
-        currency: "INR",
-        unit: "% of base deliverable",
-        description: "Expedited turnaround under 5 business days.",
-        enabled: true,
-      },
-      {
-        id: "rc_raw",
-        name: "Raw Footage Buyout",
-        code: "RAW_FOOTAGE",
-        kind: "addon",
-        pricingType: "percent",
-        targetPrice: 30,
-        floorPrice: 20,
-        currency: "INR",
-        unit: "% of base deliverable",
-        description: "Delivery of unedited camera source clips.",
-        enabled: true,
-      },
-    ];
-
-    for (const item of defaultRates) {
-      await client.run(
-        `INSERT INTO rate_card_items (id, creator_id, name, code, kind, pricing_type, target_price, floor_price, currency, unit, description, enabled)
-         VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-        [
-          item.id,
-          item.name,
-          item.code,
-          item.kind,
-          item.pricingType,
-          item.targetPrice,
-          item.floorPrice,
-          item.currency,
-          item.unit,
-          item.description,
-          item.enabled ? 1 : 0,
-        ]
-      );
-    }
+    await seedStarterRateCardForCreator(client, 1, "INR");
   }
 
   const threadRow = await client.get("SELECT COUNT(*) as cnt FROM threads");
@@ -1153,6 +1273,107 @@ function mapActivity(row: Record<string, unknown>): ActivityEvent {
 }
 
 // --- Account & Profile ---
+
+export async function getCreatorAccountByEmail(email: string): Promise<{
+  id: number;
+  email: string;
+  passwordHash: string;
+  sessionVersion: number;
+} | null> {
+  const db = await getReadyClient();
+  const row = await db.get(
+    "SELECT * FROM creator_accounts WHERE LOWER(email) = LOWER(?) LIMIT 1",
+    [email.trim()]
+  );
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    email: String(row.email),
+    passwordHash: String(row.password_hash),
+    sessionVersion: Number(row.session_version || 1),
+  };
+}
+
+export async function createCreatorAccount(input: {
+  email: string;
+  password: string;
+  displayName: string;
+  handle: string;
+  niche?: string;
+  currency?: string;
+}): Promise<{
+  account: {
+    id: number;
+    email: string;
+    passwordHash: string;
+    sessionVersion: number;
+  };
+  profile: CreatorProfile;
+}> {
+  const db = await getReadyClient();
+  const cleanEmail = input.email.trim().toLowerCase();
+  const cleanName = input.displayName.trim();
+  const rawHandle = input.handle.trim().replace(/\s+/g, "");
+  const cleanHandle = rawHandle.startsWith("@") ? rawHandle : `@${rawHandle}`;
+  const currency = (input.currency || "INR").trim().toUpperCase();
+  const niche = input.niche?.trim() || "Content Creation & Brand Partnerships";
+  const now = new Date().toISOString();
+  const pwHash = hashPassword(input.password);
+
+  const createdId = await db.transaction(async (tx) => {
+    const existing = await tx.get(
+      "SELECT id FROM creator_accounts WHERE LOWER(email) = LOWER(?) LIMIT 1",
+      [cleanEmail]
+    );
+    if (existing) {
+      throw new Error("An account with this email already exists.");
+    }
+
+    const maxRow = await tx.get(
+      "SELECT COALESCE(MAX(id), 0) as max_id FROM creator_accounts"
+    );
+    const nextId = Number(maxRow?.max_id ?? 0) + 1;
+
+    await tx.run(
+      `INSERT INTO creator_accounts (id, email, password_hash, session_version, created_at, updated_at)
+       VALUES (?, ?, ?, 1, ?, ?)`,
+      [nextId, cleanEmail, pwHash, now, now]
+    );
+
+    await tx.run(
+      `INSERT INTO creator_profile (
+        id, handle, display_name, email, niche, followers, avg_reel_views, engagement_rate,
+        currency, timezone, preferred_language, formality, greeting_style, voice_tone,
+        negotiation_style, payment_terms, preferred_categories, disallowed_categories,
+        custom_prompt, onboarding_completed, auto_reply_initial_qualification,
+        auto_reply_non_deals, accept_gifted_collabs, barter_min_value,
+        share_pricing_in_telegram, rate_card_version, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?, ?, 'English', 'balanced', ?, ?, ?, ?, '[]', '[]', '', 0, 1, 0, 0, 10000, 1, 1, ?)`,
+      [
+        nextId,
+        cleanHandle,
+        cleanName,
+        cleanEmail,
+        niche,
+        currency,
+        currency === "USD" ? "America/New_York" : "Asia/Kolkata",
+        "Warm, respectful, and direct",
+        "Warm, concise, confident creator voice. Friendly and professional.",
+        "Anchor to target rate first, explain audience value, offer scope adjustments before discounting.",
+        "50% advance on signing, 50% within 15 days of going live.",
+        now,
+      ]
+    );
+
+    await seedStarterRateCardForCreator(tx, nextId, currency);
+    return nextId;
+  });
+
+  return {
+    account: await getCreatorAccount(createdId),
+    profile: await getCreatorProfile(createdId),
+  };
+}
 
 export async function getCreatorAccount(creatorId = 1): Promise<{
   id: number;

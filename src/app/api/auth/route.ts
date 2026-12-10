@@ -7,7 +7,9 @@ import {
   verifyPassword,
 } from "@/lib/auth";
 import {
+  createCreatorAccount,
   getCreatorAccount,
+  getCreatorAccountByEmail,
   getCreatorProfile,
   revokeCreatorSessions,
   updateCreatorAccountPassword,
@@ -32,10 +34,20 @@ export async function POST(req: NextRequest) {
     }
 
     const body = (await req.json()) as {
-      action?: "login" | "demo" | "logout" | "update_password" | "revoke_sessions";
+      action?:
+        | "login"
+        | "register"
+        | "demo"
+        | "logout"
+        | "update_password"
+        | "revoke_sessions";
       email?: string;
       password?: string;
       newPassword?: string;
+      displayName?: string;
+      handle?: string;
+      niche?: string;
+      currency?: string;
     };
 
     if (body.action === "logout") {
@@ -90,10 +102,91 @@ export async function POST(req: NextRequest) {
       return res;
     }
 
-    const profile = await getCreatorProfile();
-    const account = await getCreatorAccount(profile.id);
+    if (body.action === "register") {
+      const registerRate = checkRateLimit(`register:${clientIp}`, 15, 15 * 60_000);
+      if (!registerRate.allowed) {
+        return NextResponse.json(
+          { error: "Too many sign-up attempts. Please wait a few minutes and try again." },
+          { status: 429 }
+        );
+      }
+
+      const cleanEmail = body.email?.trim().toLowerCase() ?? "";
+      const cleanPassword = body.password ?? "";
+      const cleanName = body.displayName?.trim() ?? "";
+      const cleanHandle = body.handle?.trim() ?? "";
+
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return NextResponse.json(
+          { error: "Please enter a valid email address." },
+          { status: 400 }
+        );
+      }
+      if (cleanName.length < 2) {
+        return NextResponse.json(
+          { error: "Please enter your creator or studio name." },
+          { status: 400 }
+        );
+      }
+      if (cleanHandle.replace(/^@+/, "").length < 2) {
+        return NextResponse.json(
+          { error: "Please enter your Instagram handle." },
+          { status: 400 }
+        );
+      }
+      if (cleanPassword.length < 8) {
+        return NextResponse.json(
+          { error: "Password must be at least 8 characters." },
+          { status: 400 }
+        );
+      }
+
+      try {
+        const created = await createCreatorAccount({
+          email: cleanEmail,
+          password: cleanPassword,
+          displayName: cleanName,
+          handle: cleanHandle,
+          niche: body.niche,
+          currency: body.currency,
+        });
+
+        const token = signSessionToken({
+          creatorId: created.account.id,
+          handle: created.profile.handle,
+          displayName: created.profile.displayName,
+          email: created.account.email,
+          sessionVersion: created.account.sessionVersion,
+          isDemoWorkspace: false,
+        });
+
+        const res = NextResponse.json(
+          {
+            ok: true,
+            session: {
+              creatorId: created.account.id,
+              handle: created.profile.handle,
+              displayName: created.profile.displayName,
+              email: created.account.email,
+              sessionVersion: created.account.sessionVersion,
+              isDemoWorkspace: false,
+            },
+          },
+          { status: 201 }
+        );
+        res.cookies.set(getSessionCookieConfig(token));
+        return res;
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Could not create account.";
+        const status = message.toLowerCase().includes("already exists") ? 409 : 400;
+        return NextResponse.json({ error: message }, { status });
+      }
+    }
 
     if (body.action === "demo") {
+      const profile = await getCreatorProfile(1);
+      const account = await getCreatorAccount(profile.id);
       const token = signSessionToken({
         creatorId: profile.id,
         handle: profile.handle,
@@ -117,21 +210,20 @@ export async function POST(req: NextRequest) {
       return res;
     }
 
-    // Standard email + password sign-in
+    // Standard email + password sign-in across all creator accounts
     const emailInput = body.email?.trim().toLowerCase() ?? "";
     const passwordInput = body.password ?? "";
-    if (
-      emailInput !== account.email.toLowerCase() ||
-      !verifyPassword(passwordInput, account.passwordHash)
-    ) {
+    const account = await getCreatorAccountByEmail(emailInput);
+    if (!account || !verifyPassword(passwordInput, account.passwordHash)) {
       return NextResponse.json(
         { error: "Invalid email or password." },
         { status: 401 }
       );
     }
 
+    const profile = await getCreatorProfile(account.id);
     const token = signSessionToken({
-      creatorId: profile.id,
+      creatorId: account.id,
       handle: profile.handle,
       displayName: profile.displayName,
       email: account.email,
@@ -141,7 +233,7 @@ export async function POST(req: NextRequest) {
     const res = NextResponse.json({
       ok: true,
       session: {
-        creatorId: profile.id,
+        creatorId: account.id,
         handle: profile.handle,
         displayName: profile.displayName,
         email: account.email,

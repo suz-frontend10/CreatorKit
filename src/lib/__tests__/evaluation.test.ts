@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   assertResourceOwnership,
   signSessionToken,
+  verifyPassword,
   verifySessionToken,
 } from "../auth";
 import { executeAllowlistedTool } from "../agentTools";
@@ -14,10 +15,12 @@ import {
   claimDueBackgroundJobs,
   closeDb,
   completeBackgroundJob,
+  createCreatorAccount,
   createPaymentRecord,
   enqueueBackgroundJob,
   failBackgroundJob,
   getActiveApprovalForThread,
+  getCreatorAccountByEmail,
   getCreatorProfile,
   getLatestDeliveryForThread,
   getThread,
@@ -25,6 +28,7 @@ import {
   listDealTasks,
   listNotifications,
   listRateCardItems,
+  listThreads,
   revokeCreatorSessions,
   updateCreatorProfile,
   updateThread,
@@ -670,6 +674,48 @@ describe("Comprehensive Agent & Platform Evaluation Suite (28 Scenarios)", () =>
     delete process.env.META_APP_SECRET;
     expect(verifyMetaSignature("{}", "sha256=deadbeef")).toBe(false);
     expect(verifyMetaSignature("{}", null)).toBe(false);
+  });
+
+  it("Multi-user signup creates isolated creator workspace and starter rate card", async () => {
+    const created = await createCreatorAccount({
+      email: "CreatorTwo@Example.com",
+      password: "strong-password-99",
+      displayName: "Maya Verma",
+      handle: "maya.verma",
+      currency: "USD",
+    });
+
+    expect(created.account.id).toBeGreaterThan(1);
+    expect(created.profile.handle).toBe("@maya.verma");
+    expect(created.profile.currency).toBe("USD");
+    expect(created.profile.onboardingCompleted).toBe(false);
+    expect((await listThreads(created.account.id)).length).toBe(0);
+    expect((await listRateCardItems(created.account.id)).length).toBeGreaterThan(0);
+
+    const lookedUp = await getCreatorAccountByEmail("creatortwo@example.com");
+    expect(lookedUp?.id).toBe(created.account.id);
+    expect(verifyPassword("strong-password-99", lookedUp!.passwordHash)).toBe(true);
+
+    const inbound = await handleInboundDm({
+      creatorId: created.account.id,
+      igSenderId: "brand_for_c2",
+      senderHandle: "@brand2",
+      senderName: "Brand Two",
+      text: "We can offer $20,000 for 1 Reel.",
+      source: "simulator",
+    });
+    expect(inbound.thread.creatorId).toBe(created.account.id);
+    expect(await getThread(inbound.thread.id, 1)).toBeNull();
+    expect(await getThread(inbound.thread.id, created.account.id)).not.toBeNull();
+
+    await expect(
+      createCreatorAccount({
+        email: "creatortwo@example.com",
+        password: "another-password-11",
+        displayName: "Duplicate",
+        handle: "@dup",
+      })
+    ).rejects.toThrow(/already exists/i);
   });
 });
 
