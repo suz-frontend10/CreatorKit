@@ -1,23 +1,29 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCreatorSession } from "@/lib/auth";
-import { listThreads } from "@/lib/db";
+import {
+  listApprovalsForCreator,
+  listOutboundDeliveriesForCreator,
+  listThreads,
+} from "@/lib/db";
 import { getIntegrationStatus } from "@/lib/instagram";
+import { getValidatedSession } from "@/lib/session";
 import { handleInboundDm } from "@/lib/workflow";
 
 export async function GET() {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
-  const threads = listThreads();
+  const threads = await listThreads(session.creatorId);
   return NextResponse.json({
     threads,
+    approvals: await listApprovalsForCreator(session.creatorId),
+    deliveries: await listOutboundDeliveriesForCreator(session.creatorId),
     integrationStatus: getIntegrationStatus(),
   });
 }
 
 export async function POST(req: NextRequest) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
@@ -28,6 +34,7 @@ export async function POST(req: NextRequest) {
       senderName?: string;
       text?: string;
       threadId?: string;
+      isDemo?: boolean;
     };
 
     if (!body.text || !body.text.trim()) {
@@ -44,14 +51,16 @@ export async function POST(req: NextRequest) {
         .replace(/[^a-z0-9]/g, "")
         .slice(0, 16)}_${Date.now().toString(36).slice(-4)}`;
 
-    // Simulator submissions always remain explicitly marked as simulator source
+    // Simulator / manual submissions remain marked as simulator source
     const result = await handleInboundDm({
+      creatorId: session.creatorId,
       igSenderId: senderId,
       senderHandle: body.senderHandle,
       senderName: body.senderName,
       text: body.text,
       threadId: body.threadId,
       source: "simulator",
+      isDemo: body.isDemo ?? false,
     });
 
     return NextResponse.json(result, { status: 201 });

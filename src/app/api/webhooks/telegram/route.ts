@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkRateLimit } from "@/lib/auth";
 import {
   getApprovalByToken,
   getCreatorProfile,
@@ -18,7 +19,22 @@ import {
 } from "@/lib/workflow";
 
 export async function POST(req: NextRequest) {
+  const clientIp =
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "tg";
+  if (!checkRateLimit(`wh:tg:${clientIp}`, 120, 60_000).allowed) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+
   const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  const mustVerifySecret =
+    process.env.NODE_ENV === "production" ||
+    Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
+  if (mustVerifySecret && !expectedSecret) {
+    return NextResponse.json(
+      { error: "Telegram webhook secret is not configured" },
+      { status: 503 }
+    );
+  }
   if (expectedSecret) {
     const headerSecret = req.headers.get("x-telegram-bot-api-secret-token");
     if (headerSecret !== expectedSecret) {
@@ -35,7 +51,7 @@ export async function POST(req: NextRequest) {
 
   // Deduplicate Telegram update deliveries
   if (typeof update.update_id === "number") {
-    const isNew = markWebhookProcessedIfNew(
+    const isNew = await markWebhookProcessedIfNew(
       `tg_upd_${update.update_id}`,
       "telegram"
     );
@@ -65,7 +81,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
-    const approval = getApprovalByToken(token);
+    const approval = await getApprovalByToken(token);
     if (!approval) {
       await answerTelegramCallback(
         callback.id,
@@ -104,7 +120,7 @@ export async function POST(req: NextRequest) {
           );
         }
       } else if (action === "pause") {
-        const updated = updateThread(approval.threadId, {
+        const updated = await updateThread(approval.threadId, {
           aiPaused: true,
           requiresApproval: false,
         });
@@ -161,7 +177,7 @@ export async function POST(req: NextRequest) {
             thread: regen.thread,
             pendingMessage: regen.draftMessage,
             approval,
-            profile: getCreatorProfile(),
+            profile: await getCreatorProfile(),
           });
         }
       } catch (err) {

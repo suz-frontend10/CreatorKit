@@ -13,20 +13,27 @@ import {
   Sun,
 } from "lucide-react";
 import type {
+  ApprovalRecord,
   BrandSummary,
   CreatorProfile,
   CreatorSession,
   DealTask,
   IntegrationStatus,
+  NotificationItem,
+  OutboundDeliveryRecord,
   PaymentRecord,
   RateCardItem,
   Thread,
   ThreadWithMessages,
 } from "@/lib/types";
+import { ApprovalCentreModal } from "./ApprovalCentreModal";
 import { BrandsView } from "./BrandsView";
 import { CalendarView } from "./CalendarView";
 import { DealDetailView } from "./DealDetailView";
+import { ImportBriefModal } from "./ImportBriefModal";
 import { InboxView } from "./InboxView";
+import { NewInquiryModal } from "./NewInquiryModal";
+import { OnboardingModal } from "./OnboardingModal";
 import { OverviewView } from "./OverviewView";
 import { PaymentsView } from "./PaymentsView";
 import { PipelineView } from "./PipelineView";
@@ -64,6 +71,9 @@ interface CreatorKitAppProps {
   initialTasks: DealTask[];
   initialPayments: PaymentRecord[];
   initialBrands: BrandSummary[];
+  initialApprovals?: ApprovalRecord[];
+  initialDeliveries?: OutboundDeliveryRecord[];
+  initialNotifications?: NotificationItem[];
   initialSelectedThread: ThreadWithMessages | null;
   initialIntegrationStatus: IntegrationStatus;
 }
@@ -76,6 +86,9 @@ export function CreatorKitApp({
   initialTasks,
   initialPayments,
   initialBrands,
+  initialApprovals = [],
+  initialDeliveries = [],
+  initialNotifications = [],
   initialSelectedThread,
   initialIntegrationStatus,
 }: CreatorKitAppProps) {
@@ -85,6 +98,12 @@ export function CreatorKitApp({
   const [showNotifications, setShowNotifications] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showMoreDrawer, setShowMoreDrawer] = useState(false);
+  const [showApprovalCentre, setShowApprovalCentre] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(
+    !initialProfile.onboardingCompleted
+  );
+  const [showNewInquiry, setShowNewInquiry] = useState(false);
+  const [showImportBrief, setShowImportBrief] = useState(false);
 
   const [profile, setProfile] = useState(initialProfile);
   const [rateCard, setRateCard] = useState(initialRateCard);
@@ -92,6 +111,9 @@ export function CreatorKitApp({
   const [tasks, setTasks] = useState(initialTasks);
   const [payments, setPayments] = useState(initialPayments);
   const [brands, setBrands] = useState(initialBrands);
+  const [approvals, setApprovals] = useState(initialApprovals);
+  const [deliveries, setDeliveries] = useState(initialDeliveries);
+  const [notifications, setNotifications] = useState(initialNotifications);
   const [selectedThread, setSelectedThread] =
     useState<ThreadWithMessages | null>(initialSelectedThread);
   const [integrationStatus, setIntegrationStatus] = useState(
@@ -102,7 +124,11 @@ export function CreatorKitApp({
     (t) => !t.archived && t.requiresApproval
   );
   const overduePayments = payments.filter((p) => p.status === "overdue");
-  const notificationCount = pendingApprovals.length + overduePayments.length;
+  const unreadNotifCount = notifications.filter((n) => !n.read).length;
+  const notificationCount = Math.max(
+    pendingApprovals.length + overduePayments.length,
+    unreadNotifCount
+  );
 
   async function selectThread(threadId: string) {
     const res = await fetch(`/api/threads/${threadId}`);
@@ -113,13 +139,14 @@ export function CreatorKitApp({
   }
 
   async function refreshAll(keepThreadId?: string) {
-    const [threadsRes, settingsRes, tasksRes, paymentsRes, brandsRes] =
+    const [threadsRes, settingsRes, tasksRes, paymentsRes, brandsRes, notifRes] =
       await Promise.all([
         fetch("/api/threads"),
         fetch("/api/settings"),
         fetch("/api/tasks"),
         fetch("/api/payments"),
         fetch("/api/brands"),
+        fetch("/api/notifications"),
       ]);
 
     let nextThreads = threads;
@@ -127,6 +154,8 @@ export function CreatorKitApp({
       const tData = await threadsRes.json();
       nextThreads = tData.threads;
       setThreads(tData.threads);
+      if (Array.isArray(tData.approvals)) setApprovals(tData.approvals);
+      if (Array.isArray(tData.deliveries)) setDeliveries(tData.deliveries);
       setIntegrationStatus(tData.integrationStatus);
     }
     if (settingsRes.ok) {
@@ -146,6 +175,12 @@ export function CreatorKitApp({
     if (brandsRes.ok) {
       const brData = await brandsRes.json();
       setBrands(brData.brands);
+    }
+    if (notifRes.ok) {
+      const nData = await notifRes.json();
+      if (Array.isArray(nData.notifications)) {
+        setNotifications(nData.notifications);
+      }
     }
 
     const targetId = keepThreadId ?? selectedThread?.id ?? nextThreads[0]?.id;
@@ -278,36 +313,132 @@ export function CreatorKitApp({
             </button>
 
             {showNotifications && (
-              <div className="absolute right-0 top-12 z-40 w-80 rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-4 space-y-3 shadow-sm">
-                <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#77736C]">
-                  Needs review ({notificationCount})
-                </p>
-                {notificationCount === 0 ? (
+              <div className="absolute right-0 top-12 z-40 w-80 sm:w-96 max-h-[75dvh] overflow-y-auto rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] p-4 space-y-3 shadow-sm">
+                <div className="flex items-center justify-between gap-2 border-b border-[#DED8CD] pb-2">
+                  <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#77736C]">
+                    Notifications ({notificationCount})
+                  </p>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await fetch("/api/jobs", { method: "POST" });
+                        if (res.ok) {
+                          const data = await res.json();
+                          if (Array.isArray(data.notifications)) {
+                            setNotifications(data.notifications);
+                          }
+                        }
+                      }}
+                      className="font-medium text-[#843C48] hover:underline"
+                    >
+                      Run checks
+                    </button>
+                    {unreadNotifCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await fetch("/api/notifications", {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ action: "mark_all_read" }),
+                          });
+                          if (res.ok) {
+                            const data = await res.json();
+                            if (Array.isArray(data.notifications)) {
+                              setNotifications(data.notifications);
+                            }
+                          }
+                        }}
+                        className="text-[#77736C] hover:text-[#292824]"
+                      >
+                        Mark read
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {notificationCount === 0 && notifications.length === 0 ? (
                   <p className="text-xs text-[#77736C]">
-                    No pending approvals or overdue invoices.
+                    No pending approvals, deadlines, or overdue invoices.
                   </p>
                 ) : (
-                  <div className="divide-y divide-[#DED8CD]">
-                    {pendingApprovals.map((t) => (
+                  <div className="space-y-3">
+                    {pendingApprovals.length > 0 && (
+                      <div>
+                        <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-[#843C48]">
+                          Approvals
+                        </p>
+                        <div className="divide-y divide-[#DED8CD]">
+                          {pendingApprovals.map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => openInboxThread(t.id)}
+                              className="block w-full py-2 text-left text-xs text-[#292824] hover:text-[#843C48]"
+                            >
+                              <span className="font-medium">
+                                {t.brandName || t.senderName}:
+                              </span>{" "}
+                              Draft awaits your review
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {overduePayments.length > 0 && (
+                      <div>
+                        <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-[#822C2F]">
+                          Overdue payments
+                        </p>
+                        <div className="divide-y divide-[#DED8CD]">
+                          {overduePayments.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => navigateTo("payments")}
+                              className="block w-full py-2 text-left text-xs text-[#822C2F]"
+                            >
+                              <span className="font-medium">{p.brandName}:</span>{" "}
+                              {p.currency} {p.amount.toLocaleString()} overdue
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {notifications.slice(0, 8).map((n) => (
                       <button
-                        key={t.id}
+                        key={n.id}
                         type="button"
-                        onClick={() => openInboxThread(t.id)}
-                        className="block w-full py-2.5 text-left text-xs text-[#292824] hover:text-[#843C48]"
+                        onClick={async () => {
+                          if (!n.read) {
+                            await fetch("/api/notifications", {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ action: "mark_read", id: n.id }),
+                            });
+                            setNotifications((prev) =>
+                              prev.map((x) => (x.id === n.id ? { ...x, read: true } : x))
+                            );
+                          }
+                          if (n.threadId) {
+                            await openInboxThread(n.threadId);
+                          } else if (n.category === "payments") {
+                            navigateTo("payments");
+                          } else if (n.category === "deadlines") {
+                            navigateTo("calendar");
+                          }
+                        }}
+                        className={`block w-full rounded-[6px] border p-2.5 text-left text-xs transition-colors ${
+                          n.read
+                            ? "border-[#DED8CD] bg-[#F7F4ED]/60 text-[#77736C]"
+                            : "border-[#D8BEC3] bg-[#EADADD]/35 text-[#292824]"
+                        }`}
                       >
-                        <span className="font-medium">Approval:</span>{" "}
-                        {t.brandName || t.senderName}
-                      </button>
-                    ))}
-                    {overduePayments.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => navigateTo("payments")}
-                        className="block w-full py-2.5 text-left text-xs text-[#822C2F]"
-                      >
-                        <span className="font-medium">Overdue:</span>{" "}
-                        {p.brandName}
+                        <p className="font-medium">{n.title}</p>
+                        <p className="mt-0.5 text-[11px] opacity-90">{n.body}</p>
                       </button>
                     ))}
                   </div>
@@ -328,7 +459,7 @@ export function CreatorKitApp({
                     key={item.id}
                     type="button"
                     onClick={() => navigateTo(item.id)}
-                    className={`flex min-h-[38px] w-full items-center rounded-[6px] px-3 text-left text-[13px] font-medium transition-colors ${
+                    className={`flex min-h-[42px] w-full items-center rounded-[6px] px-3 text-left text-[13px] font-medium transition-colors ${
                       nav === item.id
                         ? "bg-[#EADADD] text-[#6B303A]"
                         : "text-[#292824] hover:bg-[#EAE4D8]/60"
@@ -337,6 +468,16 @@ export function CreatorKitApp({
                     {item.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSettingsMenu(false);
+                    setShowOnboarding(true);
+                  }}
+                  className="flex min-h-[42px] w-full items-center rounded-[6px] px-3 text-left text-[13px] font-medium text-[#77736C] hover:bg-[#EAE4D8]/60 hover:text-[#292824]"
+                >
+                  Guided studio setup
+                </button>
               </div>
             )}
           </div>
@@ -345,7 +486,7 @@ export function CreatorKitApp({
         {/* Contextual Secondary Studio Sub-Navigation */}
         {inStudio && (
           <div className="border-t border-[#DED8CD] bg-[#F7F4ED]/80">
-            <div className="mx-auto flex max-w-6xl items-center gap-1 overflow-x-auto px-4 py-2 sm:px-6 lg:px-8">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-1 px-4 py-2 sm:px-6 lg:px-8">
               <span className="mr-2 hidden text-[11px] font-medium uppercase tracking-[0.12em] text-[#77736C] sm:inline">
                 Studio
               </span>
@@ -385,6 +526,16 @@ export function CreatorKitApp({
             payments={payments}
             onOpenThread={openInboxThread}
             onOpenDeal={openDealDetail}
+            onOpenApprovalCentre={() => setShowApprovalCentre(true)}
+            onOpenNewInquiry={() => setShowNewInquiry(true)}
+            onToggleGlobalPause={async (paused) => {
+              await fetch("/api/settings", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ profile: { globalAiPaused: paused } }),
+              });
+              await refreshAll();
+            }}
             onNavigate={(target) => navigateTo(target)}
           />
         )}
@@ -397,6 +548,9 @@ export function CreatorKitApp({
             rateCard={rateCard}
             onSelectThread={selectThread}
             onOpenDeal={openDealDetail}
+            onOpenNewInquiry={() => setShowNewInquiry(true)}
+            onOpenBriefImport={() => setShowImportBrief(true)}
+            onOpenApprovalCentre={() => setShowApprovalCentre(true)}
             onRefresh={refreshAll}
           />
         )}
@@ -485,7 +639,7 @@ export function CreatorKitApp({
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed bottom-0 left-0 right-0 z-30 grid grid-cols-5 border-t border-[#DED8CD] bg-[#FFFDF9] md:hidden"
+        className="fixed bottom-0 left-0 right-0 z-30 grid grid-cols-5 border-t border-[#DED8CD] bg-[#FFFDF9] pb-[env(safe-area-inset-bottom)] md:hidden"
       >
         {(
           [
@@ -570,9 +724,68 @@ export function CreatorKitApp({
                 {item.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => {
+                setShowMoreDrawer(false);
+                setShowApprovalCentre(true);
+              }}
+              className="flex min-h-[44px] w-full items-center justify-between rounded-[7px] px-3 text-sm font-medium text-[#292824] hover:bg-[#EAE4D8]/60"
+            >
+              <span>Approval queue</span>
+              {pendingApprovals.length > 0 && (
+                <span className="rounded-[5px] bg-[#843C48] px-2 py-0.5 text-[11px] font-semibold text-[#FFFDF9]">
+                  {pendingApprovals.length}
+                </span>
+              )}
+            </button>
           </div>
         </div>
       )}
+
+      <ApprovalCentreModal
+        open={showApprovalCentre}
+        threads={threads}
+        approvals={approvals}
+        deliveries={deliveries}
+        onClose={() => setShowApprovalCentre(false)}
+        onOpenInboxThread={openInboxThread}
+        onDeclineThread={async (threadId) => {
+          await fetch(`/api/threads/${threadId}/actions`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "decline", sendPoliteDecline: false }),
+          });
+          await refreshAll(threadId);
+        }}
+      />
+
+      <OnboardingModal
+        open={showOnboarding}
+        profile={profile}
+        rateCard={rateCard}
+        onClose={() => setShowOnboarding(false)}
+        onSaved={() => refreshAll()}
+        onOpenNewInquiry={() => setShowNewInquiry(true)}
+      />
+
+      <NewInquiryModal
+        open={showNewInquiry}
+        onClose={() => setShowNewInquiry(false)}
+        onCreated={async (threadId) => {
+          await refreshAll(threadId);
+          await openInboxThread(threadId);
+        }}
+      />
+
+      <ImportBriefModal
+        open={showImportBrief}
+        onClose={() => setShowImportBrief(false)}
+        onImported={async (threadId) => {
+          await refreshAll(threadId);
+          await openInboxThread(threadId);
+        }}
+      />
     </div>
   );
 }

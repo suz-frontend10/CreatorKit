@@ -34,16 +34,23 @@ function getSessionSecret(): string {
   }
 }
 
+// Scrypt with explicit cost parameters (N=16384, r=8, p=1)
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  const derived = crypto
+    .scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 })
+    .toString("hex");
   return `${salt}:${derived}`;
 }
 
 export function verifyPassword(password: string, storedHash: string): boolean {
   const [salt, expectedHex] = storedHash.split(":");
   if (!salt || !expectedHex) return false;
-  const derived = crypto.scryptSync(password, salt, 64);
+  const derived = crypto.scryptSync(password, salt, 64, {
+    N: 16384,
+    r: 8,
+    p: 1,
+  });
   const expected = Buffer.from(expectedHex, "hex");
   if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
@@ -54,6 +61,7 @@ interface SessionPayload {
   handle: string;
   displayName: string;
   email: string;
+  sessionVersion: number;
   isDemoWorkspace: boolean;
   exp: number;
 }
@@ -73,7 +81,10 @@ export function signSessionToken(session: CreatorSession): string {
   return `${encoded}.${sig}`;
 }
 
-export function verifySessionToken(token: string): CreatorSession | null {
+export function verifySessionToken(
+  token: string,
+  expectedVersion?: number
+): CreatorSession | null {
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
@@ -96,11 +107,16 @@ export function verifySessionToken(token: string): CreatorSession | null {
     if (!parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) {
       return null;
     }
+    const version = Number(parsed.sessionVersion ?? 1);
+    if (expectedVersion !== undefined && version !== expectedVersion) {
+      return null;
+    }
     return {
       creatorId: parsed.creatorId,
       handle: parsed.handle,
       displayName: parsed.displayName,
       email: parsed.email,
+      sessionVersion: version,
       isDemoWorkspace: Boolean(parsed.isDemoWorkspace),
     };
   } catch {
@@ -108,15 +124,70 @@ export function verifySessionToken(token: string): CreatorSession | null {
   }
 }
 
-export async function getCreatorSession(): Promise<CreatorSession | null> {
+export async function getCreatorSession(
+  expectedVersionLookup?: (creatorId: number) => Promise<number | null> | number | null
+): Promise<CreatorSession | null> {
   try {
     const cookieStore = await cookies();
     const raw = cookieStore.get(SESSION_COOKIE_NAME)?.value;
     if (!raw) return null;
-    return verifySessionToken(raw);
+    const unverified = verifySessionToken(raw);
+    if (!unverified) return null;
+    if (expectedVersionLookup) {
+      const expectedVersion = await expectedVersionLookup(unverified.creatorId);
+      if (
+        expectedVersion === null ||
+        unverified.sessionVersion !== expectedVersion
+      ) {
+        return null;
+      }
+    }
+    return unverified;
   } catch {
     return null;
   }
+}
+
+export function assertResourceOwnership(
+  sessionCreatorId: number,
+  resourceCreatorId: number
+): boolean {
+  return sessionCreatorId === resourceCreatorId;
+}
+
+// Lightweight sliding-window rate limiter for auth & webhook endpoints
+const rateBuckets = new Map<string, number[]>();
+
+export function checkRateLimit(
+  key: string,
+  maxRequests = 30,
+  windowMs = 60_000
+): { allowed: boolean; remaining: number } {
+  const now = Date.now();
+  if (rateBuckets.size > 2000) {
+    for (const [k, timestamps] of rateBuckets.entries()) {
+      const fresh = timestamps.filter((ts) => now - ts < windowMs);
+      if (fresh.length === 0) {
+        rateBuckets.delete(k);
+      } else {
+        rateBuckets.set(k, fresh);
+      }
+    }
+  }
+  const hits = (rateBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs);
+  if (hits.length >= maxRequests) {
+    rateBuckets.set(key, hits);
+    return { allowed: false, remaining: 0 };
+  }
+  hits.push(now);
+  rateBuckets.set(key, hits);
+  return { allowed: true, remaining: maxRequests - hits.length };
+}
+
+function shouldUseSecureCookie(): boolean {
+  if (process.env.COOKIE_SECURE === "true") return true;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  return Boolean(appUrl && appUrl.startsWith("https://"));
 }
 
 export function getSessionCookieConfig(token: string) {
@@ -127,7 +198,7 @@ export function getSessionCookieConfig(token: string) {
     sameSite: "lax" as const,
     path: "/",
     maxAge: SESSION_TTL_SECONDS,
-    secure: process.env.NODE_ENV === "production",
+    secure: shouldUseSecureCookie(),
   };
 }
 
@@ -139,5 +210,6 @@ export function getClearedSessionCookieConfig() {
     sameSite: "lax" as const,
     path: "/",
     maxAge: 0,
+    secure: shouldUseSecureCookie(),
   };
 }

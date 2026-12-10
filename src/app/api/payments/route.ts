@@ -1,25 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCreatorSession } from "@/lib/auth";
 import {
   createPaymentRecord,
   deletePaymentRecord,
+  getThread,
   listPayments,
   updatePaymentRecord,
 } from "@/lib/db";
+import { getValidatedSession } from "@/lib/session";
 import { draftPaymentFollowUp } from "@/lib/workflow";
 
 export async function GET(req: NextRequest) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
   const { searchParams } = new URL(req.url);
   const threadId = searchParams.get("threadId") || undefined;
-  return NextResponse.json({ payments: listPayments(threadId) });
+  return NextResponse.json({ payments: await listPayments(threadId, session.creatorId) });
 }
 
 export async function POST(req: NextRequest) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
@@ -38,10 +39,10 @@ export async function POST(req: NextRequest) {
     };
 
     if (body.action === "draft_followup") {
-      if (!body.threadId) {
-        return NextResponse.json({ error: "Collaboration is required." }, { status: 400 });
+      if (!body.threadId || !(await getThread(body.threadId, session.creatorId))) {
+        return NextResponse.json({ error: "Collaboration not found." }, { status: 404 });
       }
-      const res = draftPaymentFollowUp({
+      const res = await draftPaymentFollowUp({
         threadId: body.threadId,
         paymentId: body.paymentId,
       });
@@ -55,8 +56,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const payment = createPaymentRecord({
+    const payment = await createPaymentRecord({
       threadId: body.threadId,
+      creatorId: session.creatorId,
       kind: body.kind ?? "final",
       amount: body.amount,
       currency: body.currency,
@@ -67,7 +69,7 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json(
-      { payment, payments: listPayments() },
+      { payment, payments: await listPayments(undefined, session.creatorId) },
       { status: 201 }
     );
   } catch (error) {
@@ -79,13 +81,14 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
   try {
     const body = (await req.json()) as {
       id: string;
+      kind?: "deposit" | "partial" | "final" | "full";
       amount?: number;
       invoiceReference?: string | null;
       dueDate?: string | null;
@@ -96,8 +99,8 @@ export async function PATCH(req: NextRequest) {
     if (!body.id) {
       return NextResponse.json({ error: "Payment ID is required." }, { status: 400 });
     }
-    const payment = updatePaymentRecord(body.id, body);
-    return NextResponse.json({ payment, payments: listPayments() });
+    const payment = await updatePaymentRecord(body.id, body, session.creatorId);
+    return NextResponse.json({ payment, payments: await listPayments(undefined, session.creatorId) });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Could not update payment." },
@@ -107,7 +110,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
@@ -116,6 +119,10 @@ export async function DELETE(req: NextRequest) {
   if (!id) {
     return NextResponse.json({ error: "Payment ID is required." }, { status: 400 });
   }
-  deletePaymentRecord(id);
-  return NextResponse.json({ payments: listPayments() });
+  const owned = (await listPayments(undefined, session.creatorId)).some((p) => p.id === id);
+  if (!owned) {
+    return NextResponse.json({ error: "Payment record not found." }, { status: 404 });
+  }
+  await deletePaymentRecord(id);
+  return NextResponse.json({ payments: await listPayments(undefined, session.creatorId) });
 }

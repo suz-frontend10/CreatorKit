@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCreatorSession } from "@/lib/auth";
 import {
   addActivityEvent,
+  getThread,
   getThreadWithMessages,
   rejectPendingMessagesForThread,
   updateThread,
 } from "@/lib/db";
+import { getValidatedSession } from "@/lib/session";
 import {
   approvePendingReply,
   confirmDealAgreement,
@@ -18,13 +19,17 @@ export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
 
   try {
     const { id } = await context.params;
+    const owned = await getThread(id, session.creatorId);
+    if (!owned) {
+      return NextResponse.json({ error: "Collaboration not found." }, { status: 404 });
+    }
     const body = (await req.json()) as {
       action:
         | "approve"
@@ -73,10 +78,10 @@ export async function POST(
     }
 
     if (body.action === "reject_draft") {
-      rejectPendingMessagesForThread(id);
-      updateThread(id, { requiresApproval: false });
-      addActivityEvent(id, "creator", "Dismissed assistant draft");
-      return NextResponse.json({ thread: getThreadWithMessages(id) });
+      await rejectPendingMessagesForThread(id);
+      await updateThread(id, { requiresApproval: false });
+      await addActivityEvent(id, "creator", "Dismissed assistant draft");
+      return NextResponse.json({ thread: await getThreadWithMessages(id) });
     }
 
     if (body.action === "decline") {
@@ -89,18 +94,18 @@ export async function POST(
 
     if (body.action === "toggle_pause") {
       const paused = Boolean(body.aiPaused);
-      updateThread(id, { aiPaused: paused });
-      addActivityEvent(
+      await updateThread(id, { aiPaused: paused });
+      await addActivityEvent(
         id,
         "creator",
         paused ? "Paused assistant for this conversation" : "Resumed assistant"
       );
-      return NextResponse.json({ thread: getThreadWithMessages(id) });
+      return NextResponse.json({ thread: await getThreadWithMessages(id) });
     }
 
     if (body.action === "archive") {
-      updateThread(id, { archived: Boolean(body.archived) });
-      return NextResponse.json({ thread: getThreadWithMessages(id) });
+      await updateThread(id, { archived: Boolean(body.archived) });
+      return NextResponse.json({ thread: await getThreadWithMessages(id) });
     }
 
     if (body.action === "confirm_agreement") {

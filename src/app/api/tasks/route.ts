@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCreatorSession } from "@/lib/auth";
 import {
   createDealTask,
   deleteDealTask,
@@ -7,21 +6,22 @@ import {
   listDealTasks,
   updateDealTask,
 } from "@/lib/db";
+import { getValidatedSession } from "@/lib/session";
 import { sendTelegramDeadlineReminders } from "@/lib/telegram";
 import type { DealTaskCategory } from "@/lib/types";
 
 export async function GET(req: NextRequest) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
   const { searchParams } = new URL(req.url);
   const threadId = searchParams.get("threadId") || undefined;
-  return NextResponse.json({ tasks: listDealTasks(threadId) });
+  return NextResponse.json({ tasks: await listDealTasks(threadId, session.creatorId) });
 }
 
 export async function POST(req: NextRequest) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
     };
 
     if (body.action === "send_reminders") {
-      const tasks = listDealTasks();
+      const tasks = await listDealTasks(undefined, session.creatorId);
       const res = await sendTelegramDeadlineReminders(tasks);
       return NextResponse.json(res);
     }
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      const tasks = ensureDefaultChecklistForThread(body.threadId);
+      const tasks = await ensureDefaultChecklistForThread(body.threadId);
       return NextResponse.json({ tasks });
     }
 
@@ -61,8 +61,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const task = createDealTask({
+    const task = await createDealTask({
       threadId: body.threadId,
+      creatorId: session.creatorId,
       brandName: body.brandName,
       title: body.title,
       category: body.category ?? "custom",
@@ -71,7 +72,7 @@ export async function POST(req: NextRequest) {
       notes: body.notes ?? null,
     });
 
-    return NextResponse.json({ task, tasks: listDealTasks() }, { status: 201 });
+    return NextResponse.json({ task, tasks: await listDealTasks(undefined, session.creatorId) }, { status: 201 });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Could not create task." },
@@ -81,7 +82,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
@@ -98,8 +99,8 @@ export async function PATCH(req: NextRequest) {
     if (!body.id) {
       return NextResponse.json({ error: "Task ID is required." }, { status: 400 });
     }
-    const task = updateDealTask(body.id, body);
-    return NextResponse.json({ task, tasks: listDealTasks() });
+    const task = await updateDealTask(body.id, body, session.creatorId);
+    return NextResponse.json({ task, tasks: await listDealTasks(undefined, session.creatorId) });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Could not update task." },
@@ -109,7 +110,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
@@ -118,6 +119,10 @@ export async function DELETE(req: NextRequest) {
   if (!id) {
     return NextResponse.json({ error: "Task ID is required." }, { status: 400 });
   }
-  deleteDealTask(id);
-  return NextResponse.json({ tasks: listDealTasks() });
+  const owned = (await listDealTasks(undefined, session.creatorId)).some((t) => t.id === id);
+  if (!owned) {
+    return NextResponse.json({ error: "Task not found." }, { status: 404 });
+  }
+  await deleteDealTask(id);
+  return NextResponse.json({ tasks: await listDealTasks(undefined, session.creatorId) });
 }

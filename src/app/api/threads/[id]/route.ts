@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCreatorSession } from "@/lib/auth";
 import {
   addActivityEvent,
   getThread,
@@ -15,6 +14,7 @@ import {
   validateNegotiationTransition,
   validatePaymentTransition,
 } from "@/lib/policy";
+import { getValidatedSession } from "@/lib/session";
 import { confirmDealAgreement } from "@/lib/workflow";
 import type { DealStage, DeliveryStatus, PaymentStatus } from "@/lib/types";
 
@@ -22,20 +22,20 @@ export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
   const { id } = await context.params;
-  const thread = getThreadWithMessages(id);
+  const thread = await getThreadWithMessages(id, session.creatorId);
   if (!thread) {
     return NextResponse.json({ error: "Collaboration not found." }, { status: 404 });
   }
   return NextResponse.json({
     thread,
-    tasks: listDealTasks(id),
-    payments: listPayments(id),
-    activity: listActivityEvents(id),
+    tasks: await listDealTasks(id, session.creatorId),
+    payments: await listPayments(id, session.creatorId),
+    activity: await listActivityEvents(id),
   });
 }
 
@@ -43,13 +43,13 @@ export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
   try {
     const { id } = await context.params;
-    const current = getThread(id);
+    const current = await getThread(id, session.creatorId);
     if (!current) {
       return NextResponse.json({ error: "Collaboration not found." }, { status: 404 });
     }
@@ -67,7 +67,11 @@ export async function PATCH(
       quotedTotal: number | null;
       timeline: string | null;
       usageRightsRequested: string | null;
+      usageStartDate: string | null;
+      usageEndDate: string | null;
       exclusivityRequested: string | null;
+      exclusivityCategory: string | null;
+      exclusivityEndDate: string | null;
       paymentTerms: string | null;
       requiresApproval: boolean;
       aiPaused: boolean;
@@ -95,7 +99,7 @@ export async function PATCH(
         });
         return NextResponse.json({ thread: confirmed });
       }
-      addActivityEvent(
+      await addActivityEvent(
         id,
         "creator",
         `Updated negotiation stage from ${current.stage} to ${body.stage}`
@@ -110,7 +114,7 @@ export async function PATCH(
       if (!check.valid) {
         return NextResponse.json({ error: check.reason }, { status: 400 });
       }
-      addActivityEvent(
+      await addActivityEvent(
         id,
         "creator",
         `Updated delivery status to ${body.deliveryStatus.replace(/_/g, " ")}`
@@ -128,7 +132,7 @@ export async function PATCH(
     }
 
     if (body.requiresApproval === false) {
-      rejectPendingMessagesForThread(id);
+      await rejectPendingMessagesForThread(id);
     }
 
     const {
@@ -139,8 +143,8 @@ export async function PATCH(
     void _confirmFlag;
     void _postDate;
 
-    updateThread(id, patchFields);
-    const thread = getThreadWithMessages(id);
+    await updateThread(id, patchFields);
+    const thread = await getThreadWithMessages(id);
     return NextResponse.json({ thread });
   } catch (error) {
     const message =

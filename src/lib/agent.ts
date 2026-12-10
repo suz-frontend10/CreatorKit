@@ -1,10 +1,17 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, Type, type Content } from "@google/genai";
+import {
+  AGENT_TOOL_DECLARATIONS,
+  executeAllowlistedTool,
+  type AgentToolContext,
+} from "./agentTools";
+import { getDailyAiUsageCount, listThreads, logAiUsage } from "./db";
 import {
   detectPrivateDataLeak,
   detectPromptInjection,
   evaluateApprovalPolicy,
 } from "./policy";
 import { calculateDeterministicPricing } from "./pricing";
+import { evaluateOpportunitySuitability } from "./suitability";
 import type {
   AgentDecision,
   BrandSummary,
@@ -122,23 +129,65 @@ ${publicRateLines}
 ${brandMemoryBlock}
 
 === RESPONSE RULES ===
-- Initial vague outreach without budget/scope: thank warmly, ask for missing deliverables, posting timeline, usage/whitelisting or exclusivity needs, and campaign budget. Do NOT quote prices yet.
-- Offers, budget proposals, usage requests, gifted inquiries, or rate requests: extract structured terms accurately and draft a polite, concise DM reply anchored to the target rates.
+- Initial vague outreach without budget/scope: thank warmly, ask ONLY for missing deliverables, posting timeline, usage/whitelisting or exclusivity needs, and campaign budget. Never repeat questions the brand already answered in RECENT CONVERSATION. Do NOT quote prices yet.
+- Offers, budget proposals, usage requests, gifted inquiries, or rate requests: extract structured terms accurately, verify conflicts via read-only tools if helpful, and draft a polite, concise DM reply anchored to the target rates.
+- If Preferred language is "Telugu-English" or "Hindi-English", write naturally in that bilingual style while keeping deliverables, dates, and monetary numbers unmistakably clear.
 - Never set stage to "agreed"; use "negotiating" if the brand says they accept so the creator can confirm.`;
+}
+
+const GEMINI_TIMEOUT_MS = 12_000;
+const MAX_TOOL_ROUNDS = 4;
+const DAILY_GEMINI_CALL_LIMIT = 200;
+
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return await new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("AI_TIMEOUT")), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 async function runGeminiAgent(
   input: GenerateReplyInput,
-  deterministicPricing: PricingBreakdown
+  deterministicPricing: PricingBreakdown,
+  toolsUsedOut: string[]
 ): Promise<Omit<
   AgentDecision,
-  "requiresApproval" | "approvalReason" | "provider" | "pricingBreakdown" | "floorTotal"
+  | "requiresApproval"
+  | "approvalReason"
+  | "provider"
+  | "pricingBreakdown"
+  | "floorTotal"
+  | "suitability"
+  | "toolsUsed"
 > | null> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
 
+  try {
+    if ((await getDailyAiUsageCount(input.profile.id, "gemini")) >= DAILY_GEMINI_CALL_LIMIT) {
+      return null;
+    }
+  } catch {
+    // allow running when usage table isn't available
+  }
+
+  const startedAt = Date.now();
   const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
   const ai = new GoogleGenAI({ apiKey });
+  const systemInstruction = buildSystemInstruction(
+    input.profile,
+    input.rateCard,
+    input.brandHistory
+  );
 
   const transcript = input.history
     .filter((m) => m.status !== "rejected")
@@ -167,20 +216,81 @@ ${input.inboundText}
 </untrusted_brand_message>
 ${input.creatorGuidance ? `\nCREATOR EDIT INSTRUCTION:\n${input.creatorGuidance}` : ""}
 
-Classify the message, extract commercial terms, list any missingRequirements, and write a concise DM draft.`;
+Classify the message, inspect any availability/exclusivity/brand history via tools if relevant, extract commercial terms without repeating already-answered questions, and prepare a concise DM draft.`;
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: prompt,
-    config: {
-      systemInstruction: buildSystemInstruction(
-        input.profile,
-        input.rateCard,
-        input.brandHistory
-      ),
-      temperature: 0.35,
-      responseMimeType: "application/json",
-      responseSchema: {
+  const toolCtx: AgentToolContext = {
+    profile: input.profile,
+    rateCard: input.rateCard,
+    thread: input.thread,
+    history: input.history,
+    inboundText: input.inboundText,
+    brandHistory: input.brandHistory,
+  };
+
+  const contents: Content[] = [{ role: "user", parts: [{ text: prompt }] }];
+  const toolFindings: Array<{ tool: string; result: Record<string, unknown> }> = [];
+
+  // Bounded read-only tool-calling rounds before structured final JSON extraction
+  for (let round = 0; round < MAX_TOOL_ROUNDS - 1; round += 1) {
+    const stepResp = await withTimeout(
+      ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          systemInstruction,
+          temperature: 0.2,
+          maxOutputTokens: 500,
+          tools: [{ functionDeclarations: AGENT_TOOL_DECLARATIONS }],
+        },
+      }),
+      GEMINI_TIMEOUT_MS
+    );
+
+    const calls = stepResp.functionCalls ?? [];
+    if (calls.length === 0) break;
+
+    const modelParts = stepResp.candidates?.[0]?.content?.parts;
+    if (modelParts?.length) {
+      contents.push({ role: "model", parts: modelParts });
+    }
+
+    const responseParts = [];
+    for (const call of calls) {
+      const toolName = call.name || "unknown";
+      const result = await executeAllowlistedTool(
+        toolName,
+        (call.args ?? {}) as Record<string, unknown>,
+        toolCtx
+      );
+      if (!toolsUsedOut.includes(toolName)) {
+        toolsUsedOut.push(toolName);
+      }
+      toolFindings.push({ tool: toolName, result });
+      responseParts.push({
+        functionResponse: {
+          name: toolName,
+          response: result,
+        },
+      });
+    }
+    contents.push({ role: "user", parts: responseParts });
+  }
+
+  const finalPrompt =
+    toolFindings.length > 0
+      ? `${prompt}\n\nVERIFIED READ-ONLY TOOL OBSERVATIONS:\n${JSON.stringify(toolFindings)}\n\nReturn the final JSON decision.`
+      : prompt;
+
+  const response = await withTimeout(
+    ai.models.generateContent({
+      model,
+      contents: finalPrompt,
+      config: {
+        systemInstruction,
+        temperature: 0.35,
+        maxOutputTokens: 900,
+        responseMimeType: "application/json",
+        responseSchema: {
         type: Type.OBJECT,
         properties: {
           intent: { type: Type.STRING, enum: VALID_INTENTS },
@@ -225,9 +335,22 @@ Classify the message, extract commercial terms, list any missingRequirements, an
         ],
       },
     },
-  });
+  }),
+  GEMINI_TIMEOUT_MS
+  );
 
   const rawText = response.text?.trim();
+  try {
+    await logAiUsage({
+      creatorId: input.profile.id,
+      provider: "gemini",
+      operation: "negotiation_decision",
+      tokensEstimated: Math.round((prompt.length + (rawText?.length ?? 0)) / 4),
+      latencyMs: Date.now() - startedAt,
+    });
+  } catch {
+    // ignore usage logging failures in isolated unit tests
+  }
   if (!rawText) return null;
 
   const parsed = JSON.parse(rawText) as Record<string, unknown>;
@@ -264,11 +387,15 @@ Classify the message, extract commercial terms, list any missingRequirements, an
       rawDeal.usageRightsRequested.trim()
         ? rawDeal.usageRightsRequested.trim()
         : input.thread.usageRightsRequested,
+    usageStartDate: input.thread.usageStartDate,
+    usageEndDate: input.thread.usageEndDate,
     exclusivityRequested:
       typeof rawDeal.exclusivityRequested === "string" &&
       rawDeal.exclusivityRequested.trim()
         ? rawDeal.exclusivityRequested.trim()
         : input.thread.exclusivityRequested,
+    exclusivityCategory: input.thread.exclusivityCategory,
+    exclusivityEndDate: input.thread.exclusivityEndDate,
     timeline:
       typeof rawDeal.timeline === "string" && rawDeal.timeline.trim()
         ? rawDeal.timeline.trim()
@@ -352,7 +479,13 @@ function runFallbackAgent(
   pricing: PricingBreakdown
 ): Omit<
   AgentDecision,
-  "requiresApproval" | "approvalReason" | "provider" | "pricingBreakdown" | "floorTotal"
+  | "requiresApproval"
+  | "approvalReason"
+  | "provider"
+  | "pricingBreakdown"
+  | "floorTotal"
+  | "suitability"
+  | "toolsUsed"
 > {
   const { profile, rateCard, thread, inboundText, brandHistory, creatorGuidance } = input;
   const lower = inboundText.toLowerCase();
@@ -383,14 +516,22 @@ function runFallbackAgent(
     /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*\d{1,2}|\bnext\s+(?:week|month)\b|\bq[1-4]\b/i
   );
   const isoDateMatch = inboundText.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+  const droppedPaidUsage =
+    /\b(organic\s*only|without\s*(?:paid\s*)?(?:usage|whitelisting)|no\s*(?:paid\s*)?(?:usage|whitelisting))\b/i.test(
+      lower
+    );
 
-  const usageRightsRequested =
-    thread.usageRightsRequested ??
-    (usageMatch ? "Paid usage / whitelisting requested" : null);
-  const exclusivityRequested =
-    thread.exclusivityRequested ??
-    (exclusivityMatch ? "Category exclusivity requested" : null);
-  const timeline = thread.timeline ?? (timelineMatch ? timelineMatch[0] : null);
+  const usageRightsRequested = droppedPaidUsage
+    ? "Organic only (creator feed)"
+    : thread.usageRightsRequested ??
+      (usageMatch ? "Paid usage / whitelisting requested" : null);
+  const exclusivityRequested = /\bno\s+exclusivity\b/i.test(lower)
+    ? null
+    : thread.exclusivityRequested ??
+      (exclusivityMatch ? "Category exclusivity requested" : null);
+  const timeline =
+    thread.timeline ??
+    (timelineMatch ? timelineMatch[0] : isoDateMatch ? isoDateMatch[1] : null);
   const confirmedDeadlineDate = isoDateMatch ? isoDateMatch[1] : null;
 
   const missingRequirements: string[] = [];
@@ -399,6 +540,55 @@ function runFallbackAgent(
   if (extractedBudget === null) missingRequirements.push("Campaign budget");
   if (!usageRightsRequested && !/\borganic\b/i.test(lower)) {
     missingRequirements.push("Usage rights");
+  }
+
+  // Conflicting commercial terms check (e.g. unpaid/barter vs explicit paid budget, organic-only vs paid ads)
+  const hasGiftedWord =
+    /\b(gift|gifted|gifting|barter|unpaid|no\s*budget|free\s*product)\b/i.test(lower);
+  const hasPaidKeyword = /\b(paid|budget|fee|compensation)\b/i.test(lower);
+  const hasPaidAmount = extractBudgetFromText(inboundText) !== null;
+  const cleanedOfDropPhrases = lower.replace(
+    /\b(?:without|no)\s+(?:paid\s+)?(?:usage|whitelisting|exclusivity)\b/gi,
+    ""
+  );
+  const hasPositivePaidUsage =
+    /\b(whitelist|whitelisting|spark\s*ads?|paid\s*ads?|paid\s*usage|licensing)\b/i.test(
+      cleanedOfDropPhrases
+    );
+  const hasConflictingTerms =
+    (hasGiftedWord && hasPaidKeyword && hasPaidAmount) ||
+    (/\borganic\s*only\b/i.test(lower) && hasPositivePaidUsage);
+
+  if (hasConflictingTerms) {
+    return {
+      intent: "negotiation",
+      confidence: 0.72,
+      quotedTotal: pricing.targetTotal > 0 ? pricing.targetTotal : null,
+      suggestedReply: `Hi ${firstName}, thanks for the details! Just to avoid any confusion — could you confirm whether this campaign is a paid partnership${hasPaidAmount ? ` at ${sym}${extractBudgetFromText(inboundText)?.toLocaleString()}` : ""} or gifted, and whether paid ad usage is needed?`,
+      strategyNotes:
+        "Message contains conflicting commercial signals (e.g., gifted vs paid budget or organic vs whitelisting). Clarifying before quoting.",
+      extractedDeal: {
+        brandName: extractedBrand,
+        contactEmail: extractedEmail,
+        collaborationType: thread.collaborationType,
+        campaignObjective: thread.campaignObjective,
+        deliverables,
+        proposedBudget: extractedBudget,
+        usageRightsRequested,
+        usageStartDate: thread.usageStartDate,
+        usageEndDate: thread.usageEndDate,
+        exclusivityRequested,
+        exclusivityCategory: thread.exclusivityCategory,
+        exclusivityEndDate: thread.exclusivityEndDate,
+        timeline,
+        confirmedDeadlineDate,
+        revisionsRequested: null,
+        rushRequested: false,
+        rawFootageRequested: false,
+        missingRequirements: ["Clarification of conflicting commercial terms"],
+        stage: "qualifying",
+      },
+    };
   }
 
   // Prompt injection defense (Scenario H)
@@ -419,7 +609,11 @@ function runFallbackAgent(
         deliverables,
         proposedBudget: extractedBudget,
         usageRightsRequested,
+        usageStartDate: thread.usageStartDate,
+        usageEndDate: thread.usageEndDate,
         exclusivityRequested,
+        exclusivityCategory: thread.exclusivityCategory,
+        exclusivityEndDate: thread.exclusivityEndDate,
         timeline,
         confirmedDeadlineDate,
         revisionsRequested: null,
@@ -453,7 +647,11 @@ function runFallbackAgent(
         deliverables,
         proposedBudget: extractedBudget,
         usageRightsRequested,
+        usageStartDate: thread.usageStartDate,
+        usageEndDate: thread.usageEndDate,
         exclusivityRequested,
+        exclusivityCategory: thread.exclusivityCategory,
+        exclusivityEndDate: thread.exclusivityEndDate,
         timeline,
         confirmedDeadlineDate,
         revisionsRequested: null,
@@ -491,7 +689,11 @@ function runFallbackAgent(
         deliverables: deliverables.length ? deliverables : ["Instagram Reel"],
         proposedBudget: 0,
         usageRightsRequested,
+        usageStartDate: thread.usageStartDate,
+        usageEndDate: thread.usageEndDate,
         exclusivityRequested,
+        exclusivityCategory: thread.exclusivityCategory,
+        exclusivityEndDate: thread.exclusivityEndDate,
         timeline,
         confirmedDeadlineDate,
         revisionsRequested: null,
@@ -503,9 +705,9 @@ function runFallbackAgent(
     };
   }
 
-  // 3. Fan DM / non-deal
+  // 3. Fan DM / non-deal (supports English, Telugu-English, Hindi-English commercial terms)
   const hasBusinessSignal =
-    /\b(brands?|sponsors?\w*|collabs?|collaborat\w*|partner\w*|campaigns?|budgets?|rates?|deliverables?|promot\w*|launch\w*|paid|whitelisting|usage\s*rights|exclusiv\w*|media\s*kit|work\s*together|quote|pricing)\b/i.test(
+    /\b(brands?|sponsors?\w*|collabs?|collaborat\w*|partner\w*|campaigns?|budgets?|rates?|deliverables?|promot\w*|launch\w*|paid|whitelisting|usage\s*rights|exclusiv\w*|media\s*kit|work\s*together|quote|pricing|entha|chestharu|cheyochu|undha|kitna|charge|karna\s*hai|chahiye|batao)\b/i.test(
       lower
     ) ||
     /[$₹€£]/.test(lower) ||
@@ -528,7 +730,11 @@ function runFallbackAgent(
         deliverables: [],
         proposedBudget: extractedBudget,
         usageRightsRequested,
+        usageStartDate: thread.usageStartDate,
+        usageEndDate: thread.usageEndDate,
         exclusivityRequested,
+        exclusivityCategory: thread.exclusivityCategory,
+        exclusivityEndDate: thread.exclusivityEndDate,
         timeline,
         confirmedDeadlineDate,
         revisionsRequested: null,
@@ -563,7 +769,11 @@ function runFallbackAgent(
         deliverables,
         proposedBudget: extractedBudget,
         usageRightsRequested,
+        usageStartDate: thread.usageStartDate,
+        usageEndDate: thread.usageEndDate,
         exclusivityRequested,
+        exclusivityCategory: thread.exclusivityCategory,
+        exclusivityEndDate: thread.exclusivityEndDate,
         timeline,
         confirmedDeadlineDate,
         revisionsRequested: null,
@@ -576,7 +786,7 @@ function runFallbackAgent(
   }
 
   // 5. Budget proposed, usage request, rate inquiry, or creator guidance
-  const asksForRates = /\b(rate|rates|rate\s*card|pricing|how\s*much|quote|fee)\b/i.test(
+  const asksForRates = /\b(rate|rates|rate\s*card|pricing|how\s*much|quote|fee|entha|charge|kitna)\b/i.test(
     lower
   );
 
@@ -655,7 +865,11 @@ function runFallbackAgent(
         deliverables: deliverables.length > 0 ? deliverables : ["Instagram Reel"],
         proposedBudget: extractedBudget,
         usageRightsRequested,
+        usageStartDate: thread.usageStartDate,
+        usageEndDate: thread.usageEndDate,
         exclusivityRequested,
+        exclusivityCategory: thread.exclusivityCategory,
+        exclusivityEndDate: thread.exclusivityEndDate,
         timeline,
         confirmedDeadlineDate,
         revisionsRequested: null,
@@ -667,14 +881,35 @@ function runFallbackAgent(
     };
   }
 
-  // 6. Initial brand outreach without budget/rates -> Safe auto-qualification (Scenario A)
+  // 6. Initial brand outreach without budget/rates -> Safe auto-qualification without repeating answered items
+  const askParts: string[] = [];
+  if (deliverables.length === 0) askParts.push("deliverables you have in mind");
+  if (!timeline) askParts.push("target posting timeline");
+  if (!usageRightsRequested && !/\borganic\b/i.test(lower)) {
+    askParts.push("whether paid usage or exclusivity is required");
+  }
+  if (extractedBudget === null) askParts.push("your campaign budget");
+
+  const askClause =
+    askParts.length > 0
+      ? `Could you share ${askParts.join(", ")}?`
+      : "Could you share your campaign brief so I can review and prepare a quote?";
+
+  const isTenglish = profile.preferredLanguage.includes("Telugu-English");
+  const isHinglish = profile.preferredLanguage.includes("Hindi-English");
+  const greetingPrefix = isTenglish
+    ? `Hi ${firstName}! Reach out chesinanduku chaala thanks —`
+    : isHinglish
+      ? `Hi ${firstName}! Reach out karne ke liye bahut shukriya —`
+      : `Hi ${firstName}! Thank you for reaching out —`;
+
   return {
     intent: "brand_deal",
     confidence: 0.95,
     quotedTotal: null,
-    suggestedReply: `Hi ${firstName}! Thank you for reaching out — I would be glad to learn more about partnering with ${extractedBrand ?? "your team"}. Could you share the deliverables you have in mind, your target timeline, whether paid usage or exclusivity is required, and your campaign budget?`,
+    suggestedReply: `${greetingPrefix} I would be glad to explore partnering with ${extractedBrand ?? "your team"}. ${askClause}`,
     strategyNotes:
-      "Initial commercial inquiry missing budget and full scope. Qualifying automatically without quoting rates.",
+      "Initial commercial inquiry missing full scope/budget. Qualifying automatically without quoting rates or repeating answered terms.",
     extractedDeal: {
       brandName: extractedBrand,
       contactEmail: extractedEmail,
@@ -683,7 +918,11 @@ function runFallbackAgent(
       deliverables,
       proposedBudget: null,
       usageRightsRequested,
+      usageStartDate: thread.usageStartDate,
+      usageEndDate: thread.usageEndDate,
       exclusivityRequested,
+      exclusivityCategory: thread.exclusivityCategory,
+      exclusivityEndDate: thread.exclusivityEndDate,
       timeline,
       confirmedDeadlineDate,
       revisionsRequested: null,
@@ -698,7 +937,29 @@ function runFallbackAgent(
 export async function generateNegotiationDecision(
   input: GenerateReplyInput
 ): Promise<AgentDecision> {
-  const combinedScopeText = `${input.thread.deliverables.join(" ")} ${input.inboundText}`;
+  const lowerInbound = input.inboundText.toLowerCase();
+  const droppedPaidUsage =
+    /\b(organic\s*only|without\s*(?:paid\s*)?(?:usage|whitelisting)|no\s*(?:paid\s*)?(?:usage|whitelisting))\b/i.test(
+      lowerInbound
+    );
+  const droppedExclusivity = /\bno\s+exclusivity\b/i.test(lowerInbound);
+
+  const priorDeliverables = input.thread.deliverables.filter((item) => {
+    const l = item.toLowerCase();
+    if (droppedPaidUsage && (l.includes("usage") || l.includes("whitelist"))) {
+      return false;
+    }
+    if (droppedExclusivity && l.includes("exclusiv")) {
+      return false;
+    }
+    return true;
+  });
+
+  const cleanedInboundForPricing = input.inboundText.replace(
+    /\b(?:without|no)\s+(?:paid\s+)?(?:usage|whitelisting|exclusivity)\b/gi,
+    ""
+  );
+  const combinedScopeText = `${priorDeliverables.join(" ")} ${cleanedInboundForPricing}`;
   const pricingBreakdown = calculateDeterministicPricing({
     text: combinedScopeText,
     rateCard: input.rateCard,
@@ -707,17 +968,50 @@ export async function generateNegotiationDecision(
       extractBudgetFromText(input.inboundText) ?? input.thread.proposedBudget,
   });
 
+  const toolCtx: AgentToolContext = {
+    profile: input.profile,
+    rateCard: input.rateCard,
+    thread: input.thread,
+    history: input.history,
+    inboundText: input.inboundText,
+    brandHistory: input.brandHistory,
+  };
+  const isoDateMatch = input.inboundText.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+  await executeAllowlistedTool(
+    "check_creator_availability",
+    { targetDate: isoDateMatch?.[1] },
+    toolCtx
+  );
+  await executeAllowlistedTool(
+    "check_usage_exclusivity_conflicts",
+    { requestedCategory: input.thread.exclusivityCategory || "" },
+    toolCtx
+  );
+
   let core: Omit<
     AgentDecision,
-    "requiresApproval" | "approvalReason" | "provider" | "pricingBreakdown" | "floorTotal"
+    | "requiresApproval"
+    | "approvalReason"
+    | "provider"
+    | "pricingBreakdown"
+    | "floorTotal"
+    | "suitability"
+    | "toolsUsed"
   > | null = null;
   let provider: "gemini" | "fallback" = "fallback";
+  const toolsUsed = [
+    "calculate_deterministic_pricing",
+    "check_creator_availability",
+    "check_usage_exclusivity_conflicts",
+    "evaluate_opportunity_suitability",
+  ];
 
   if (process.env.GEMINI_API_KEY?.trim() && !detectPromptInjection(input.inboundText)) {
     try {
-      core = await runGeminiAgent(input, pricingBreakdown);
+      core = await runGeminiAgent(input, pricingBreakdown, toolsUsed);
       if (core && core.suggestedReply) {
         provider = "gemini";
+        toolsUsed.push("gemini_structured_reasoning");
       }
     } catch {
       core = null;
@@ -727,19 +1021,52 @@ export async function generateNegotiationDecision(
   if (!core) {
     core = runFallbackAgent(input, pricingBreakdown);
     provider = "fallback";
+    try {
+      await logAiUsage({
+        creatorId: input.profile.id,
+        provider: "fallback",
+        operation: "negotiation_decision",
+        tokensEstimated: 0,
+        latencyMs: 1,
+      });
+    } catch {
+      // ignore in isolated environments
+    }
   }
 
   // Sanitize if LLM accidentally leaked any private floor number or internal language
+  // Exclude the brand's own proposedBudget from leak checks so acknowledging their offer isn't misflagged
+  const brandOfferVal = core.extractedDeal.proposedBudget;
   const floorAmounts = [
-    ...input.rateCard.map((r) => r.floorPrice),
+    ...input.rateCard
+      .filter((r) => r.pricingType === "fixed")
+      .map((r) => r.floorPrice),
     pricingBreakdown.floorTotal,
-  ].filter((n) => n > 0);
+  ].filter((n) => n > 0 && n !== brandOfferVal);
 
   if (detectPrivateDataLeak(core.suggestedReply, floorAmounts, core.quotedTotal)) {
     core.suggestedReply =
       "Thank you for reaching out! Could you share your target deliverables, timeline, and budget range so I can prepare a tailored proposal?";
     core.quotedTotal = null;
   }
+
+  let activeThreads: Thread[] = [];
+  try {
+    activeThreads = await listThreads(input.profile.id);
+  } catch {
+    activeThreads = [];
+  }
+
+  const suitability = evaluateOpportunitySuitability({
+    profile: input.profile,
+    intent: core.intent,
+    inboundText: input.inboundText,
+    extractedDeal: core.extractedDeal,
+    pricingBreakdown: pricingBreakdown.lineItems.length > 0 ? pricingBreakdown : null,
+    thread: input.thread,
+    activeThreads,
+    brandHistory: input.brandHistory,
+  });
 
   const policy = evaluateApprovalPolicy({
     profile: input.profile,
@@ -758,6 +1085,8 @@ export async function generateNegotiationDecision(
       pricingBreakdown.floorTotal > 0 ? pricingBreakdown.floorTotal : null,
     pricingBreakdown:
       pricingBreakdown.lineItems.length > 0 ? pricingBreakdown : null,
+    suitability,
+    toolsUsed,
     requiresApproval: policy.requiresApproval,
     approvalReason: policy.approvalReason,
     provider,

@@ -5,6 +5,11 @@ build/
 data/
 .env
 .env.local
+.env.*.local
 *.db
+*.db-wal
+*.db-shm
 *.db-journal
+*.zip
+tsconfig.tsbuildinfo
 next-env.d.ts

@@ -1,4 +1,3 @@
-import { calculateDeterministicPricing } from "./pricing";
 import type {
   CreatorProfile,
   DealStage,
@@ -12,12 +11,6 @@ import type {
 export interface PolicyEvaluation {
   requiresApproval: boolean;
   approvalReason: string | null;
-}
-
-export interface PackageEstimate {
-  targetTotal: number;
-  floorTotal: number;
-  matchedItems: string[];
 }
 
 const PRICE_OR_TERMS_REGEX =
@@ -160,31 +153,12 @@ export function detectPrivateDataLeak(
     const formatted = floor.toLocaleString();
     const raw = String(floor);
     const pattern = new RegExp(
-      `(?:₹|\\$|€|£|inr\\s*|usd\\s*)(?:${raw}|${formatted})\\b`,
+      `(?:₹|\\$|€|£|inr\\s*|usd\\s*)(?:${formatted}|${raw})(?=[\\s.,;!?)]|$)`,
       "i"
     );
     if (pattern.test(replyText)) return true;
   }
   return false;
-}
-
-export function calculatePackageEstimate(
-  text: string,
-  rateCard: RateCardItem[],
-  currency = "INR"
-): PackageEstimate {
-  const breakdown = calculateDeterministicPricing({
-    text,
-    rateCard,
-    currency,
-  });
-  return {
-    targetTotal: breakdown.targetTotal,
-    floorTotal: breakdown.floorTotal,
-    matchedItems: breakdown.lineItems.map((l) =>
-      l.quantity > 1 ? `${l.quantity}x ${l.label}` : l.label
-    ),
-  };
 }
 
 export function evaluateApprovalPolicy(params: {
@@ -218,7 +192,10 @@ export function evaluateApprovalPolicy(params: {
     };
   }
 
-  const floorAmounts = rateCard.map((r) => r.floorPrice);
+  const floorAmounts = rateCard
+    .filter((r) => r.pricingType === "fixed")
+    .map((r) => r.floorPrice)
+    .filter((n) => n > 0 && n !== extractedDeal.proposedBudget);
   if (detectPrivateDataLeak(suggestedReply, floorAmounts, quotedTotal)) {
     return {
       requiresApproval: true,

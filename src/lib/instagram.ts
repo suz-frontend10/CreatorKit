@@ -105,6 +105,13 @@ export function verifyMetaSignature(
 ): boolean {
   const secret = appSecret?.trim();
   if (!secret) {
+    // Fail closed when live Instagram traffic is enabled or in production
+    if (
+      process.env.NODE_ENV === "production" ||
+      Boolean(process.env.INSTAGRAM_ACCESS_TOKEN?.trim())
+    ) {
+      return false;
+    }
     return true;
   }
   if (!signatureHeader || !signatureHeader.startsWith("sha256=")) {
@@ -173,6 +180,7 @@ export async function sendInstagramDm(
   text: string
 ): Promise<{
   delivered: boolean;
+  uncertain?: boolean;
   channel: "instagram" | "simulator";
   externalMessageId: string | null;
   warning?: string;
@@ -191,22 +199,42 @@ export async function sendInstagramDm(
   const accountId = process.env.INSTAGRAM_ACCOUNT_ID?.trim() || "me";
   const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(accountId)}/messages`;
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      recipient: { id: recipientId },
-      message: { text },
-    }),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        recipient: { id: recipientId },
+        message: { text },
+      }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    return {
+      delivered: false,
+      uncertain: true,
+      channel: "instagram",
+      externalMessageId: null,
+      warning: `Instagram delivery status is uncertain (${err instanceof Error ? err.message : "network error"}). Please check your Instagram inbox before resending.`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!response.ok) {
     const errorText = await response.text();
+    const isTransient = response.status >= 500 || response.status === 429;
     return {
       delivered: false,
+      uncertain: isTransient,
       channel: "instagram",
       externalMessageId: null,
       warning: `Could not send through Instagram (${response.status}). Please send manually or reconnect your account. (${errorText.slice(0, 120)})`,

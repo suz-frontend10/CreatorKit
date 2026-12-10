@@ -7,12 +7,15 @@ import {
   Check,
   Copy,
   ExternalLink,
+  FileText,
   PanelRightClose,
   PanelRightOpen,
   Pause,
   Play,
+  Plus,
   RefreshCw,
   Send,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import type {
@@ -36,6 +39,9 @@ interface InboxViewProps {
   rateCard: RateCardItem[];
   onSelectThread: (threadId: string) => void;
   onOpenDeal: (threadId: string) => void;
+  onOpenNewInquiry?: () => void;
+  onOpenBriefImport?: () => void;
+  onOpenApprovalCentre?: () => void;
   onRefresh: (keepThreadId?: string) => Promise<void>;
 }
 
@@ -47,6 +53,9 @@ export function InboxView({
   profile,
   onSelectThread,
   onOpenDeal,
+  onOpenNewInquiry,
+  onOpenBriefImport,
+  onOpenApprovalCentre,
   onRefresh,
 }: InboxViewProps) {
   const [filter, setFilter] = useState<InboxFilter>("all");
@@ -162,26 +171,46 @@ export function InboxView({
         title="Inbox"
         subtitle="Read brand correspondence in context, inspect your rate-card alignment, and sign off before any commercial reply is sent."
         action={
-          selectedThread && (
-            <div className="hidden xl:block">
-              <StudioButton
-                variant="secondary"
-                onClick={() => setShowDetails((v) => !v)}
-              >
-                {showDetails ? (
-                  <>
-                    <PanelRightClose className="h-4 w-4" />
-                    Hide commercial brief
-                  </>
-                ) : (
-                  <>
-                    <PanelRightOpen className="h-4 w-4" />
-                    Show commercial brief
-                  </>
-                )}
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenApprovalCentre && (
+              <StudioButton variant="secondary" onClick={onOpenApprovalCentre}>
+                <ShieldCheck className="h-4 w-4 text-[#843C48]" />
+                Approval queue
               </StudioButton>
-            </div>
-          )
+            )}
+            {onOpenNewInquiry && (
+              <StudioButton variant="secondary" onClick={onOpenNewInquiry}>
+                <Plus className="h-4 w-4" />
+                New inquiry
+              </StudioButton>
+            )}
+            {onOpenBriefImport && (
+              <StudioButton variant="secondary" onClick={onOpenBriefImport}>
+                <FileText className="h-4 w-4" />
+                Import brief
+              </StudioButton>
+            )}
+            {selectedThread && (
+              <div className="hidden xl:block">
+                <StudioButton
+                  variant="secondary"
+                  onClick={() => setShowDetails((v) => !v)}
+                >
+                  {showDetails ? (
+                    <>
+                      <PanelRightClose className="h-4 w-4" />
+                      Hide commercial brief
+                    </>
+                  ) : (
+                    <>
+                      <PanelRightOpen className="h-4 w-4" />
+                      Show commercial brief
+                    </>
+                  )}
+                </StudioButton>
+              </div>
+            )}
+          </div>
         }
       />
 
@@ -278,6 +307,7 @@ export function InboxView({
                       <span className="font-medium text-[#292824]">
                         {stage.label}
                         {t.aiPaused ? " · Paused" : ""}
+                        {t.isDemo ? " · Demo" : ""}
                       </span>
                       {t.quotedTotal ? (
                         <span className="font-medium text-[#843C48]">
@@ -738,6 +768,36 @@ function CommercialDetailsBody({
           )}
         </div>
       </details>
+
+      {thread.suitability && (
+        <div className="rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] p-3 text-[12px] space-y-1">
+          <p className="text-[11px] uppercase tracking-[0.08em] text-[#77736C]">
+            Opportunity suitability
+          </p>
+          <p className="font-medium text-[#292824]">
+            {thread.suitability.label}
+          </p>
+          {thread.suitability.reasons.length > 0 && (
+            <p className="text-[#77736C] leading-snug">
+              {thread.suitability.reasons[0]}
+            </p>
+          )}
+        </div>
+      )}
+
+      {thread.latestDelivery &&
+        (thread.latestDelivery.status === "delivery_uncertain" ||
+          thread.latestDelivery.status === "failed") && (
+          <div className="rounded-[7px] border border-[#E5C8C9] bg-[#F7E8E8] p-3 text-[12px] text-[#822C2F]">
+            <p className="font-medium">
+              Delivery {thread.latestDelivery.status.replace(/_/g, " ")}
+            </p>
+            <p className="mt-0.5 leading-snug">
+              {thread.latestDelivery.errorMessage ||
+                "Verify your Instagram inbox before resending."}
+            </p>
+          </div>
+        )}
 
       {thread.missingRequirements.length > 0 && (
         <div className="rounded-[7px] border border-[#E4D5BC] bg-[#F5EEE2] p-3 text-[12px]">

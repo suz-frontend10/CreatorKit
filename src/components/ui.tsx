@@ -31,7 +31,7 @@ export function EditorialPageHeader({
           </p>
         )}
       </div>
-      {action && <div className="shrink-0">{action}</div>}
+      {action && <div className="w-full max-w-full sm:w-auto">{action}</div>}
     </header>
   );
 }
@@ -72,7 +72,7 @@ export function StudioButton({
   return (
     <button
       {...props}
-      className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[7px] px-4 py-2 text-[13px] font-medium transition-colors duration-150 disabled:opacity-50 ${styles} ${className}`}
+      className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[7px] px-4 py-2 text-[13px] font-medium transition-colors duration-150 disabled:opacity-50 ${styles} ${className}`}
     >
       {children}
     </button>

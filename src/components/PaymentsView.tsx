@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
+import { Check, Edit3, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
 import type { CreatorProfile, PaymentRecord, Thread } from "@/lib/types";
 import { formatMoney } from "./shared";
 import { EditorialPageHeader, SectionLabel, StudioButton } from "./ui";
@@ -37,6 +37,12 @@ export function PaymentsView({
   });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [editingPayment, setEditingPayment] = useState<{
+    id: string;
+    amount: string;
+    invoiceReference: string;
+    dueDate: string;
+  } | null>(null);
 
   const totalAgreedValue = agreedThreads.reduce(
     (s, t) => s + (t.agreedTotal ?? 0),
@@ -76,7 +82,10 @@ export function PaymentsView({
           notes: form.notes || null,
         }),
       });
-      if (!res.ok) throw new Error("Could not add payment record.");
+      if (!res.ok) {
+        const d = await res.json();
+        throw new Error(d.error || "Could not add payment record.");
+      }
       setForm({
         ...form,
         amount: 0,
@@ -102,6 +111,36 @@ export function PaymentsView({
       }),
     });
     await onRefresh();
+  }
+
+  async function saveCorrection(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingPayment) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/payments", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingPayment.id,
+          amount: Math.max(0, Number(editingPayment.amount) || 0),
+          invoiceReference: editingPayment.invoiceReference.trim() || null,
+          dueDate: editingPayment.dueDate.trim() || null,
+        }),
+      });
+      if (!res.ok) {
+        const d = await res.json();
+        throw new Error(d.error || "Could not update payment entry.");
+      }
+      setEditingPayment(null);
+      setNotice("Payment entry updated.");
+      await onRefresh();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Error updating payment.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function deletePayment(id: string) {
@@ -203,91 +242,251 @@ export function PaymentsView({
               No payment entries recorded yet.
             </div>
           ) : (
-            <div className="rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-[#DED8CD] text-[11px] uppercase tracking-[0.08em] text-[#77736C]">
-                    <th className="px-4 py-3 font-medium">Brand</th>
-                    <th className="px-4 py-3 font-medium">Entry</th>
-                    <th className="px-4 py-3 font-medium">Amount</th>
-                    <th className="px-4 py-3 font-medium">Dates</th>
-                    <th className="px-4 py-3 font-medium">Status</th>
-                    <th className="px-4 py-3 text-right font-medium">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#DED8CD]">
-                  {payments.map((p) => (
-                    <tr key={p.id}>
-                      <td className="px-4 py-3.5 font-medium text-[#292824]">
-                        {p.brandName}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs text-[#77736C]">
-                        <span className="capitalize text-[#292824]">
+            <>
+              {/* Mobile & Tablet Stacked Payment Cards (< lg) */}
+              <div className="divide-y divide-[#DED8CD] rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] lg:hidden">
+                {payments.map((p) => (
+                  <div key={p.id} className="p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-[14px] font-medium text-[#292824]">
+                          {p.brandName}
+                        </p>
+                        <p className="text-[12px] text-[#77736C] capitalize">
                           {p.kind}
-                        </span>
-                        {p.invoiceReference ? ` · ${p.invoiceReference}` : ""}
-                      </td>
-                      <td className="px-4 py-3.5 font-editorial text-[17px] text-[#292824]">
+                          {p.invoiceReference ? ` · ${p.invoiceReference}` : ""}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-[6px] border px-2 py-0.5 text-[11px] font-medium ${
+                          p.status === "paid"
+                            ? "border-[#C9D8C9] bg-[#EAF0EA] text-[#3A543A]"
+                            : p.status === "overdue"
+                              ? "border-[#E5C8C9] bg-[#F7E8E8] text-[#822C2F]"
+                              : "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]"
+                        }`}
+                      >
+                        {p.status}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2 text-xs">
+                      <span className="font-editorial text-[20px] text-[#292824]">
                         {formatMoney(p.amount, p.currency)}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs text-[#77736C]">
+                      </span>
+                      <span className="text-[#77736C]">
                         {p.status === "paid"
                           ? `Paid ${p.paidAt || ""}`
                           : p.dueDate
                             ? `Due ${p.dueDate}`
                             : "No due date"}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <span
-                          className={`inline-block rounded-[6px] border px-2 py-0.5 text-[11px] font-medium ${
-                            p.status === "paid"
-                              ? "border-[#C9D8C9] bg-[#EAF0EA] text-[#3A543A]"
-                              : p.status === "overdue"
-                                ? "border-[#E5C8C9] bg-[#F7E8E8] text-[#822C2F]"
-                                : "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]"
-                          }`}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => markPaid(p)}
+                        className="inline-flex min-h-[40px] items-center gap-1 rounded-[6px] border border-[#DED8CD] bg-[#F7F4ED] px-3 text-xs font-medium text-[#292824]"
+                      >
+                        <Check className="h-3.5 w-3.5 text-[#527052]" />
+                        {p.status === "paid" ? "Unmark" : "Mark paid"}
+                      </button>
+                      {p.status !== "paid" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => prepareFollowUp(p)}
+                          className="inline-flex min-h-[40px] items-center gap-1 rounded-[6px] border border-[#DED8CD] bg-[#FFFDF9] px-3 text-xs font-medium text-[#843C48]"
                         >
-                          {p.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => markPaid(p)}
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-[6px] border border-[#DED8CD] bg-[#F7F4ED] px-2.5 text-xs font-medium text-[#292824] hover:bg-[#EAE4D8]"
+                          <MessageSquarePlus className="h-3.5 w-3.5" />
+                          Follow-up
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingPayment({
+                            id: p.id,
+                            amount: String(p.amount),
+                            invoiceReference: p.invoiceReference ?? "",
+                            dueDate: p.dueDate ?? "",
+                          })
+                        }
+                        className="inline-flex min-h-[40px] items-center gap-1 rounded-[6px] border border-[#DED8CD] bg-[#FFFDF9] px-3 text-xs text-[#77736C]"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        Edit
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop Ledger Table (lg+, fits cleanly inside col-span-8 without horizontal overflow) */}
+              <div className="hidden rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] lg:block">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-[#DED8CD] text-[11px] uppercase tracking-[0.08em] text-[#77736C]">
+                      <th className="px-4 py-3 font-medium">Brand &amp; invoice</th>
+                      <th className="px-3 py-3 font-medium">Amount</th>
+                      <th className="px-3 py-3 font-medium">Status &amp; date</th>
+                      <th className="px-4 py-3 text-right font-medium">
+                        Actions
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#DED8CD]">
+                    {payments.map((p) => (
+                      <tr key={p.id}>
+                        <td className="px-4 py-3.5">
+                          <p className="font-medium text-[#292824]">
+                            {p.brandName}
+                          </p>
+                          <p className="mt-0.5 text-xs text-[#77736C]">
+                            <span className="capitalize">{p.kind}</span>
+                            {p.invoiceReference ? ` · ${p.invoiceReference}` : ""}
+                          </p>
+                        </td>
+                        <td className="px-3 py-3.5 font-editorial text-[17px] text-[#292824] whitespace-nowrap">
+                          {formatMoney(p.amount, p.currency)}
+                        </td>
+                        <td className="px-3 py-3.5 whitespace-nowrap">
+                          <span
+                            className={`inline-block rounded-[6px] border px-2 py-0.5 text-[11px] font-medium ${
+                              p.status === "paid"
+                                ? "border-[#C9D8C9] bg-[#EAF0EA] text-[#3A543A]"
+                                : p.status === "overdue"
+                                  ? "border-[#E5C8C9] bg-[#F7E8E8] text-[#822C2F]"
+                                  : "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]"
+                            }`}
                           >
-                            <Check className="h-3.5 w-3.5 text-[#527052]" />
-                            {p.status === "paid" ? "Unmark" : "Mark paid"}
-                          </button>
-                          {p.status !== "paid" && (
+                            {p.status}
+                          </span>
+                          <p className="mt-1 text-[11px] text-[#77736C]">
+                            {p.status === "paid"
+                              ? `Paid ${p.paidAt || ""}`
+                              : p.dueDate
+                                ? `Due ${p.dueDate}`
+                                : "No due date"}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              disabled={busy}
-                              onClick={() => prepareFollowUp(p)}
-                              className="inline-flex min-h-[34px] items-center gap-1 rounded-[6px] border border-[#DED8CD] bg-[#FFFDF9] px-2.5 text-xs font-medium text-[#843C48] hover:bg-[#EADADD]/50"
+                              onClick={() => markPaid(p)}
+                              className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-[6px] border border-[#DED8CD] bg-[#F7F4ED] px-2.5 text-xs font-medium text-[#292824] hover:bg-[#EAE4D8]"
                             >
-                              <MessageSquarePlus className="h-3.5 w-3.5" />
-                              Follow-up
+                              <Check className="h-3.5 w-3.5 text-[#527052]" />
+                              {p.status === "paid" ? "Unmark" : "Mark paid"}
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => deletePayment(p.id)}
-                            aria-label="Delete payment entry"
-                            className="rounded p-1.5 text-[#77736C] hover:text-[#A33F42]"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                            {p.status !== "paid" && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => prepareFollowUp(p)}
+                                className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-[6px] border border-[#DED8CD] bg-[#FFFDF9] px-2.5 text-xs font-medium text-[#843C48] hover:bg-[#EADADD]/50"
+                              >
+                                <MessageSquarePlus className="h-3.5 w-3.5" />
+                                Follow-up
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingPayment({
+                                  id: p.id,
+                                  amount: String(p.amount),
+                                  invoiceReference: p.invoiceReference ?? "",
+                                  dueDate: p.dueDate ?? "",
+                                })
+                              }
+                              aria-label="Correct payment entry"
+                              className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-[6px] border border-[#DED8CD] bg-[#FFFDF9] px-2 text-xs text-[#77736C] hover:text-[#292824]"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deletePayment(p.id)}
+                              aria-label="Delete payment entry"
+                              className="rounded p-1.5 text-[#77736C] hover:text-[#A33F42]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {editingPayment && (
+            <form
+              onSubmit={saveCorrection}
+              className="rounded-[10px] border border-[#843C48]/35 bg-[#FFFDF9] p-4 space-y-3 text-xs"
+            >
+              <SectionLabel>Correct payment entry</SectionLabel>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="block space-y-1">
+                  <span className="font-medium text-[#292824]">Amount</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editingPayment.amount}
+                    onChange={(e) =>
+                      setEditingPayment({
+                        ...editingPayment,
+                        amount: e.target.value,
+                      })
+                    }
+                    className="min-h-[40px] w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 text-sm text-[#292824]"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-[#292824]">Invoice ref</span>
+                  <input
+                    value={editingPayment.invoiceReference}
+                    onChange={(e) =>
+                      setEditingPayment({
+                        ...editingPayment,
+                        invoiceReference: e.target.value,
+                      })
+                    }
+                    className="min-h-[40px] w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 text-sm text-[#292824]"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-[#292824]">Due date</span>
+                  <input
+                    type="date"
+                    value={editingPayment.dueDate}
+                    onChange={(e) =>
+                      setEditingPayment({
+                        ...editingPayment,
+                        dueDate: e.target.value,
+                      })
+                    }
+                    className="min-h-[40px] w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 text-sm text-[#292824]"
+                  />
+                </label>
+              </div>
+              <div className="flex justify-end gap-2">
+                <StudioButton
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setEditingPayment(null)}
+                >
+                  Cancel
+                </StudioButton>
+                <StudioButton type="submit" disabled={busy}>
+                  Save correction
+                </StudioButton>
+              </div>
+            </form>
           )}
         </section>
 

@@ -55,8 +55,8 @@ beforeEach(() => {
   process.env.CREATORKIT_DB_PATH = path.join(tempDir, "test.db");
 });
 
-afterEach(() => {
-  closeDb();
+afterEach(async () => {
+  await closeDb();
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
@@ -71,6 +71,7 @@ describe("Foundation: Auth, Pricing, Public Rate Card & State Transitions", () =
       handle: "@ananya.creates",
       displayName: "Ananya Rao",
       email: "ananya@creatorkit.local",
+      sessionVersion: 1,
       isDemoWorkspace: false,
     });
     const verified = verifySessionToken(token);
@@ -78,9 +79,9 @@ describe("Foundation: Auth, Pricing, Public Rate Card & State Transitions", () =
     expect(verifySessionToken(`${token}tampered`)).toBeNull();
   });
 
-  it("computes deterministic fixed and percentage pricing and strips private floors from public rate card", () => {
-    const profile = getCreatorProfile();
-    const rateCard = listRateCardItems();
+  it("computes deterministic fixed and percentage pricing and strips private floors from public rate card", async () => {
+    const profile = await getCreatorProfile();
+    const rateCard = await listRateCardItems();
 
     const breakdown = calculateDeterministicPricing({
       text: "1 Instagram Reel + 1 Story Set + 30-day whitelisting + rush delivery",
@@ -285,7 +286,7 @@ describe("Agent Verification Scenarios (Section 34: A through L)", () => {
 
     // Simulate >24h elapsed since last brand message
     const expiredTimestamp = new Date(Date.now() - 26 * 3_600_000).toISOString();
-    updateThread(res.thread.id, { lastBrandMessageAt: expiredTimestamp });
+    await updateThread(res.thread.id, { lastBrandMessageAt: expiredTimestamp });
 
     const approved = await approvePendingReply({ threadId: res.thread.id });
     expect(approved.blockedByWindow).toBe(true);
@@ -315,7 +316,7 @@ describe("Agent Verification Scenarios (Section 34: A through L)", () => {
       text: "We offer ₹20,000 for 1 Reel.",
       source: "simulator",
     });
-    const approval = getActiveApprovalForThread(res.thread.id);
+    const approval = await getActiveApprovalForThread(res.thread.id);
     expect(approval).not.toBeNull();
 
     const first = await approvePendingReply({
@@ -323,7 +324,7 @@ describe("Agent Verification Scenarios (Section 34: A through L)", () => {
       approvalToken: approval!.token,
     });
     expect(first.alreadyProcessed).toBeFalsy();
-    expect(consumeApprovalRecord(approval!.id)).toBe(false);
+    expect(await consumeApprovalRecord(approval!.id)).toBe(false);
 
     const second = await approvePendingReply({
       threadId: res.thread.id,
@@ -346,9 +347,9 @@ describe("Agent Verification Scenarios (Section 34: A through L)", () => {
       agreedTotal: 15000,
       confirmedPostDate: "2026-12-29",
     });
-    const tasks1 = listDealTasks(confirmed.id);
+    const tasks1 = await listDealTasks(confirmed.id);
     // Repeated call should not duplicate tasks
-    const tasks2 = ensureDefaultChecklistForThread(confirmed.id, "2026-12-29");
+    const tasks2 = await ensureDefaultChecklistForThread(confirmed.id, "2026-12-29");
     expect(tasks1.length).toBe(tasks2.length);
     const postTask = tasks1.find((t) => t.category === "post_live");
     expect(postTask?.dueDate).toBe("2026-12-29");
@@ -370,7 +371,7 @@ describe("Agent Verification Scenarios (Section 34: A through L)", () => {
       agreedTotal: 25000,
     });
 
-    const pay = createPaymentRecord({
+    const pay = await createPaymentRecord({
       threadId: deal.thread.id,
       kind: "final",
       amount: 25000,
@@ -379,9 +380,9 @@ describe("Agent Verification Scenarios (Section 34: A through L)", () => {
       status: "pending",
     });
     expect(pay.status).toBe("overdue");
-    expect(listPayments(deal.thread.id)[0].status).toBe("overdue");
+    expect((await listPayments(deal.thread.id))[0].status).toBe("overdue");
 
-    const followUp = draftPaymentFollowUp({
+    const followUp = await draftPaymentFollowUp({
       threadId: deal.thread.id,
       paymentId: pay.id,
     });

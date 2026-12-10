@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { FlaskConical, Play, Save, ShieldCheck } from "lucide-react";
 import type {
+  AutomationMode,
   CreatorProfile,
   IntegrationItemStatus,
   IntegrationStatus,
@@ -61,10 +62,19 @@ export function AssistantSettingsView({
               .map((s) => s.trim())
               .filter(Boolean),
             customPrompt: form.customPrompt,
-            autoReplyInitialQualification: form.autoReplyInitialQualification,
+            automationMode: form.automationMode,
+            globalAiPaused: form.globalAiPaused,
+            autoReplyInitialQualification:
+              form.automationMode === "safe_auto"
+                ? form.autoReplyInitialQualification
+                : false,
             autoReplyNonDeals: form.autoReplyNonDeals,
             acceptGiftedCollabs: form.acceptGiftedCollabs,
             barterMinValue: Number(form.barterMinValue),
+            digestEnabled: form.digestEnabled,
+            quietHoursEnabled: form.quietHoursEnabled,
+            quietHoursStart: form.quietHoursStart,
+            quietHoursEnd: form.quietHoursEnd,
           },
         }),
       });
@@ -252,6 +262,44 @@ export function AssistantSettingsView({
             <h2 className="font-editorial text-[20px] text-[#292824]">
               When should your assistant ask you first?
             </h2>
+            <label className="block space-y-1">
+              <span className="font-medium text-[#292824]">
+                Assistance mode
+              </span>
+              <select
+                value={form.automationMode}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    automationMode: e.target.value as AutomationMode,
+                  })
+                }
+                className="min-h-[44px] w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 text-sm text-[#292824]"
+              >
+                <option value="draft_only">
+                  Draft-only assistance (review every reply)
+                </option>
+                <option value="safe_auto">
+                  Safe automatic qualification (auto-qualify vague inquiries only)
+                </option>
+                <option value="manual">
+                  Manual tracking only (disable AI drafting)
+                </option>
+              </select>
+            </label>
+            <label className="flex min-h-[44px] items-center justify-between gap-3">
+              <span className="text-[#292824]">
+                Pause all assistant drafting across the studio
+              </span>
+              <input
+                type="checkbox"
+                checked={form.globalAiPaused}
+                onChange={(e) =>
+                  setForm({ ...form, globalAiPaused: e.target.checked })
+                }
+                className="h-4 w-4 accent-[#843C48]"
+              />
+            </label>
             <label className="flex items-center justify-between gap-3">
               <span className="text-[#292824]">
                 Send an initial qualifying reply automatically when scope or
@@ -283,6 +331,50 @@ export function AssistantSettingsView({
                 className="h-4 w-4 accent-[#843C48]"
               />
             </label>
+            <div className="grid grid-cols-1 gap-3 border-t border-[#DED8CD] pt-3 sm:grid-cols-3">
+              <label className="flex items-center gap-2 text-[#292824]">
+                <input
+                  type="checkbox"
+                  checked={form.digestEnabled}
+                  onChange={(e) =>
+                    setForm({ ...form, digestEnabled: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#843C48]"
+                />
+                <span>Weekly business digest</span>
+              </label>
+              <label className="flex items-center gap-2 text-[#292824]">
+                <input
+                  type="checkbox"
+                  checked={form.quietHoursEnabled}
+                  onChange={(e) =>
+                    setForm({ ...form, quietHoursEnabled: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#843C48]"
+                />
+                <span>Quiet hours ({form.quietHoursStart}–{form.quietHoursEnd})</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="time"
+                  aria-label="Quiet hours start"
+                  value={form.quietHoursStart}
+                  onChange={(e) =>
+                    setForm({ ...form, quietHoursStart: e.target.value })
+                  }
+                  className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-2 py-1 text-xs text-[#292824]"
+                />
+                <input
+                  type="time"
+                  aria-label="Quiet hours end"
+                  value={form.quietHoursEnd}
+                  onChange={(e) =>
+                    setForm({ ...form, quietHoursEnd: e.target.value })
+                  }
+                  className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-2 py-1 text-xs text-[#292824]"
+                />
+              </div>
+            </div>
           </section>
 
           {/* Section 4 */}
@@ -641,6 +733,7 @@ export function AccountSettingsView({
             currency: form.currency,
             timezone: form.timezone,
             sharePricingInTelegram: form.sharePricingInTelegram,
+            availability: form.availability,
           },
         }),
       });
@@ -774,6 +867,74 @@ export function AccountSettingsView({
           </label>
         </div>
 
+        <div className="space-y-3 border-t border-[#DED8CD] pt-4">
+          <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#77736C]">
+            Production capacity &amp; unavailable dates
+          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label className="space-y-1">
+              <span className="font-medium text-[#292824]">
+                Max active collaborations
+              </span>
+              <input
+                type="number"
+                min={1}
+                value={form.availability.maxActiveCollabs}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    availability: {
+                      ...form.availability,
+                      maxActiveCollabs: Math.max(1, Number(e.target.value) || 1),
+                    },
+                  })
+                }
+                className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-medium text-[#292824]">Buffer days</span>
+              <input
+                type="number"
+                min={0}
+                value={form.availability.bufferDays}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    availability: {
+                      ...form.availability,
+                      bufferDays: Math.max(0, Number(e.target.value) || 0),
+                    },
+                  })
+                }
+                className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-medium text-[#292824]">
+                Unavailable dates (YYYY-MM-DD)
+              </span>
+              <input
+                value={form.availability.unavailableDates.join(", ")}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    availability: {
+                      ...form.availability,
+                      unavailableDates: e.target.value
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    },
+                  })
+                }
+                placeholder="2026-12-25, 2026-12-31"
+                className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
+              />
+            </label>
+          </div>
+        </div>
+
         <label className="flex items-center justify-between gap-3 border-t border-[#DED8CD] pt-3">
           <span className="text-[#292824]">
             Include pricing figures in Telegram approval notifications
@@ -787,6 +948,28 @@ export function AccountSettingsView({
             className="h-4 w-4 accent-[#843C48]"
           />
         </label>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#DED8CD] pt-3">
+          <span className="text-[#77736C]">
+            Sign out other open browser sessions immediately
+          </span>
+          <StudioButton
+            type="button"
+            variant="secondary"
+            onClick={async () => {
+              const r = await fetch("/api/auth", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "revoke_sessions" }),
+              });
+              if (r.ok) {
+                setNotice("Previous sessions revoked across all other devices.");
+              }
+            }}
+          >
+            Revoke other sessions
+          </StudioButton>
+        </div>
 
         <label className="block space-y-1 border-t border-[#DED8CD] pt-3">
           <span className="font-medium text-[#292824]">

@@ -39,9 +39,42 @@ export type MessageStatus =
   | "sent"
   | "rejected";
 
+export type OutboundDeliveryStatus =
+  | "pending"
+  | "approved"
+  | "queued"
+  | "sending"
+  | "sent"
+  | "failed"
+  | "delivery_uncertain"
+  | "expired"
+  | "cancelled";
+
 export type PricingType = "fixed" | "percent";
 
 export type RateItemKind = "deliverable" | "addon";
+
+export type AutomationMode = "manual" | "draft_only" | "safe_auto";
+
+export type SuitabilityCategory =
+  | "suitable"
+  | "needs_clarification"
+  | "requires_negotiation"
+  | "potential_conflict"
+  | "not_aligned";
+
+export interface SuitabilityAssessment {
+  category: SuitabilityCategory;
+  label: string;
+  reasons: string[];
+}
+
+export interface CreatorAvailability {
+  workingDays: number[]; // 0=Sun..6=Sat
+  maxActiveCollabs: number;
+  bufferDays: number;
+  unavailableDates: string[]; // YYYY-MM-DD
+}
 
 export interface CreatorProfile {
   id: number;
@@ -63,22 +96,31 @@ export interface CreatorProfile {
   preferredCategories: string[];
   disallowedCategories: string[];
   customPrompt: string;
+  automationMode: AutomationMode;
+  globalAiPaused: boolean;
+  onboardingCompleted: boolean;
   autoReplyInitialQualification: boolean;
   autoReplyNonDeals: boolean;
   acceptGiftedCollabs: boolean;
   barterMinValue: number;
   sharePricingInTelegram: boolean;
+  digestEnabled: boolean;
+  quietHoursStart: string; // HH:MM
+  quietHoursEnd: string; // HH:MM
+  quietHoursEnabled: boolean;
+  availability: CreatorAvailability;
   rateCardVersion: number;
   updatedAt: string;
 }
 
 export interface RateCardItem {
   id: string;
+  creatorId: number;
   name: string;
   code: string;
   kind: RateItemKind;
   pricingType: PricingType;
-  targetPrice: number; // In major currency units or percentage points when pricingType === 'percent'
+  targetPrice: number;
   floorPrice: number;
   currency: string;
   unit: string;
@@ -94,9 +136,13 @@ export interface ExtractedDealInfo {
   deliverables: string[];
   proposedBudget: number | null;
   usageRightsRequested: string | null;
+  usageStartDate: string | null;
+  usageEndDate: string | null;
   exclusivityRequested: string | null;
+  exclusivityCategory: string | null;
+  exclusivityEndDate: string | null;
   timeline: string | null;
-  confirmedDeadlineDate: string | null; // YYYY-MM-DD only when explicitly confirmed
+  confirmedDeadlineDate: string | null;
   revisionsRequested: number | null;
   rushRequested: boolean;
   rawFootageRequested: boolean;
@@ -136,6 +182,24 @@ export interface ApprovalRecord {
   createdAt: string;
 }
 
+export interface OutboundDeliveryRecord {
+  id: string;
+  creatorId: number;
+  threadId: string;
+  messageId: string;
+  approvalId: string | null;
+  channel: "instagram" | "simulator";
+  recipientId: string;
+  body: string;
+  status: OutboundDeliveryStatus;
+  externalMessageId: string | null;
+  errorMessage: string | null;
+  idempotencyKey: string;
+  attempts: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Thread {
   id: string;
   creatorId: number;
@@ -158,14 +222,20 @@ export interface Thread {
   agreedTotal: number | null;
   currency: string;
   usageRightsRequested: string | null;
+  usageStartDate: string | null;
+  usageEndDate: string | null;
   exclusivityRequested: string | null;
+  exclusivityCategory: string | null;
+  exclusivityEndDate: string | null;
   timeline: string | null;
   paymentTerms: string | null;
   missingRequirements: string[];
+  suitability: SuitabilityAssessment | null;
   dealRevision: number;
   requiresApproval: boolean;
   aiPaused: boolean;
   archived: boolean;
+  isDemo: boolean;
   lastBrandMessageAt: string | null;
   lastMessagePreview: string;
   source: "instagram" | "simulator";
@@ -179,6 +249,7 @@ export interface Message {
   sender: MessageSender;
   body: string;
   status: MessageStatus;
+  deliveryStatus?: OutboundDeliveryStatus | null;
   strategyNotes: string | null;
   approvalReason: string | null;
   confidence: number | null;
@@ -190,6 +261,7 @@ export interface Message {
 export interface ThreadWithMessages extends Thread {
   messages: Message[];
   activeApproval: ApprovalRecord | null;
+  latestDelivery: OutboundDeliveryRecord | null;
 }
 
 export type DealTaskCategory =
@@ -205,11 +277,12 @@ export type DealTaskCategory =
 
 export interface DealTask {
   id: string;
+  creatorId: number;
   threadId: string;
   brandName: string;
   title: string;
   category: DealTaskCategory;
-  dueDate: string | null; // YYYY-MM-DD
+  dueDate: string | null;
   isContractual: boolean;
   completed: boolean;
   notes: string | null;
@@ -219,6 +292,7 @@ export interface DealTask {
 
 export interface PaymentRecord {
   id: string;
+  creatorId: number;
   threadId: string;
   brandName: string;
   kind: "deposit" | "partial" | "final" | "full";
@@ -236,6 +310,7 @@ export interface PaymentRecord {
 
 export interface BrandRecord {
   id: string;
+  creatorId: number;
   name: string;
   handle: string;
   contactName: string | null;
@@ -266,6 +341,46 @@ export interface ActivityEvent {
   createdAt: string;
 }
 
+export type NotificationCategory =
+  | "approvals"
+  | "deadlines"
+  | "payments"
+  | "collaboration_updates"
+  | "integration_issues";
+
+export interface NotificationItem {
+  id: string;
+  creatorId: number;
+  category: NotificationCategory;
+  title: string;
+  body: string;
+  threadId: string | null;
+  dedupeKey: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export type BackgroundJobType =
+  | "deadline_check"
+  | "overdue_payment_check"
+  | "rights_expiry_check"
+  | "unanswered_followup_prep"
+  | "weekly_digest";
+
+export interface BackgroundJob {
+  id: string;
+  creatorId: number;
+  type: BackgroundJobType;
+  scheduledFor: string;
+  status: "pending" | "running" | "completed" | "failed" | "cancelled";
+  attempts: number;
+  idempotencyKey: string;
+  lastError: string | null;
+  payloadJson: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AgentDecision {
   intent: MessageIntent;
   confidence: number;
@@ -276,6 +391,8 @@ export interface AgentDecision {
   quotedTotal: number | null;
   floorTotal: number | null;
   pricingBreakdown: PricingBreakdown | null;
+  suitability: SuitabilityAssessment;
+  toolsUsed: string[];
   extractedDeal: ExtractedDealInfo;
   provider: "gemini" | "fallback";
 }
@@ -309,5 +426,6 @@ export interface CreatorSession {
   handle: string;
   displayName: string;
   email: string;
+  sessionVersion: number;
   isDemoWorkspace: boolean;
 }

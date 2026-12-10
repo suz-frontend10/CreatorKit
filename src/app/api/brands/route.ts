@@ -1,17 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCreatorSession } from "@/lib/auth";
 import { listBrandSummaries, updateBrandRecord } from "@/lib/db";
+import { getValidatedSession } from "@/lib/session";
 
 export async function GET() {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
-  return NextResponse.json({ brands: listBrandSummaries() });
+  return NextResponse.json({ brands: await listBrandSummaries(session.creatorId) });
 }
 
 export async function PATCH(req: NextRequest) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
@@ -28,8 +28,8 @@ export async function PATCH(req: NextRequest) {
     if (!body.id) {
       return NextResponse.json({ error: "Brand ID is required." }, { status: 400 });
     }
-    const brand = updateBrandRecord(body.id, body);
-    return NextResponse.json({ brand, brands: listBrandSummaries() });
+    const brand = await updateBrandRecord(body.id, body, session.creatorId);
+    return NextResponse.json({ brand, brands: await listBrandSummaries(session.creatorId) });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Could not update brand record." },

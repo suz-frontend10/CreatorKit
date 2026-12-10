@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCreatorSession } from "@/lib/auth";
 import {
   deleteRateCardItem,
   getCreatorProfile,
@@ -9,29 +8,30 @@ import {
 } from "@/lib/db";
 import { getIntegrationStatus } from "@/lib/instagram";
 import { validateRateItemInput } from "@/lib/pricing";
+import { getValidatedSession } from "@/lib/session";
 import type { CreatorProfile, RateCardItem } from "@/lib/types";
 
 export async function GET() {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
   return NextResponse.json({
-    profile: getCreatorProfile(),
-    rateCard: listRateCardItems(),
+    profile: await getCreatorProfile(session.creatorId),
+    rateCard: await listRateCardItems(session.creatorId),
     integrationStatus: getIntegrationStatus(),
   });
 }
 
 export async function PUT(req: NextRequest) {
-  const session = await getCreatorSession();
+  const session = await getValidatedSession();
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
   try {
     const body = (await req.json()) as {
       profile?: Partial<Omit<CreatorProfile, "id" | "updatedAt">>;
-      upsertRateItem?: Omit<RateCardItem, "id"> & { id?: string };
+      upsertRateItem?: Omit<RateCardItem, "id" | "creatorId"> & { id?: string };
       deleteRateItemId?: string;
     };
 
@@ -45,13 +45,14 @@ export async function PUT(req: NextRequest) {
           { status: 400 }
         );
       }
-      updateCreatorProfile(body.profile);
+      await updateCreatorProfile(body.profile, session.creatorId);
     }
 
     if (body.upsertRateItem) {
-      const profile = getCreatorProfile();
+      const profile = await getCreatorProfile(session.creatorId);
       const candidate = {
         ...body.upsertRateItem,
+        creatorId: session.creatorId,
         kind: body.upsertRateItem.kind ?? "deliverable",
         pricingType: body.upsertRateItem.pricingType ?? "fixed",
         currency: body.upsertRateItem.currency ?? profile.currency,
@@ -60,16 +61,16 @@ export async function PUT(req: NextRequest) {
       if (validationError) {
         return NextResponse.json({ error: validationError }, { status: 400 });
       }
-      upsertRateCardItem(candidate);
+      await upsertRateCardItem(candidate);
     }
 
     if (body.deleteRateItemId) {
-      deleteRateCardItem(body.deleteRateItemId);
+      await deleteRateCardItem(body.deleteRateItemId, session.creatorId);
     }
 
     return NextResponse.json({
-      profile: getCreatorProfile(),
-      rateCard: listRateCardItems(),
+      profile: await getCreatorProfile(session.creatorId),
+      rateCard: await listRateCardItems(session.creatorId),
       integrationStatus: getIntegrationStatus(),
     });
   } catch (error) {

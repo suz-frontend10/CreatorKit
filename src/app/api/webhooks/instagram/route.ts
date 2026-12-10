@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkRateLimit } from "@/lib/auth";
 import {
   parseInstagramWebhookEvents,
   verifyMetaSignature,
@@ -12,9 +13,10 @@ export async function GET(req: NextRequest) {
   const challenge = searchParams.get("hub.challenge");
 
   const expectedToken =
-    process.env.META_VERIFY_TOKEN?.trim() || "creatorkit_verify_token";
+    process.env.META_VERIFY_TOKEN?.trim() ||
+    (process.env.NODE_ENV === "production" ? "" : "creatorkit_verify_token");
 
-  if (mode === "subscribe" && token === expectedToken && challenge) {
+  if (expectedToken && mode === "subscribe" && token === expectedToken && challenge) {
     return new NextResponse(challenge, {
       status: 200,
       headers: { "Content-Type": "text/plain" },
@@ -28,6 +30,12 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const clientIp =
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "meta";
+  if (!checkRateLimit(`wh:ig:${clientIp}`, 120, 60_000).allowed) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+  }
+
   const rawBody = await req.text();
   const signature = req.headers.get("x-hub-signature-256");
 

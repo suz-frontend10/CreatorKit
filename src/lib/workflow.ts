@@ -3,11 +3,14 @@ import { generateNegotiationDecision } from "./agent";
 import {
   addActivityEvent,
   addMessage,
-  consumeApprovalRecord,
+  addNotification,
+  claimApprovalAndCreateOutbox,
   createApprovalRecord,
+  createOutboundDelivery,
   createThread,
   ensureDefaultChecklistForThread,
   findMessageByExternalId,
+  findOutboundDeliveryByExternalId,
   findThreadByIgSenderId,
   getActiveApprovalForThread,
   getBrandHistoryForThread,
@@ -20,6 +23,7 @@ import {
   markWebhookProcessedIfNew,
   rejectPendingMessagesForThread,
   updateMessage,
+  updateOutboundDeliveryStatus,
   updateThread,
 } from "./db";
 import { sendInstagramDm } from "./instagram";
@@ -31,6 +35,7 @@ import { sendTelegramApprovalAlert } from "./telegram";
 import type { AgentDecision, Message, ThreadWithMessages } from "./types";
 
 export interface InboundDmInput {
+  creatorId?: number;
   igSenderId: string;
   senderHandle?: string;
   senderName?: string;
@@ -38,6 +43,7 @@ export interface InboundDmInput {
   externalMessageId?: string | null;
   source: "instagram" | "simulator";
   threadId?: string;
+  isDemo?: boolean;
 }
 
 export interface InboundDmResult {
@@ -60,17 +66,17 @@ export async function handleInboundDm(
 
   // Duplicate webhook protection
   if (input.externalMessageId) {
-    const isNew = markWebhookProcessedIfNew(
+    const isNew = await markWebhookProcessedIfNew(
       input.externalMessageId,
       "instagram"
     );
     if (!isNew) {
       const existing = input.threadId
-        ? getThread(input.threadId)
-        : findThreadByIgSenderId(input.igSenderId);
+        ? await getThread(input.threadId)
+        : await findThreadByIgSenderId(input.igSenderId);
       if (existing) {
         return {
-          thread: getThreadWithMessages(existing.id)!,
+          thread: (await getThreadWithMessages(existing.id))!,
           inboundMessage: null,
           outboundMessage: null,
           decision: null,
@@ -81,8 +87,8 @@ export async function handleInboundDm(
   }
 
   let existingThread = input.threadId
-    ? getThread(input.threadId)
-    : findThreadByIgSenderId(input.igSenderId);
+    ? await getThread(input.threadId, input.creatorId)
+    : await findThreadByIgSenderId(input.igSenderId, input.creatorId ?? 1);
 
   if (!existingThread) {
     const cleanHandle = input.senderHandle?.trim()
@@ -90,19 +96,21 @@ export async function handleInboundDm(
         ? input.senderHandle.trim()
         : `@${input.senderHandle.trim()}`
       : `@ig_${input.igSenderId.slice(-6)}`;
-    existingThread = createThread({
+    existingThread = await createThread({
+      creatorId: input.creatorId ?? 1,
       igSenderId: input.igSenderId,
       senderHandle: cleanHandle,
       senderName: input.senderName?.trim() || cleanHandle,
       source: input.source,
+      isDemo: input.isDemo ?? false,
     });
   }
 
   // Invalidate any stale pending drafts/approvals on new brand message
-  rejectPendingMessagesForThread(existingThread.id);
+  await rejectPendingMessagesForThread(existingThread.id);
   const nowIso = new Date().toISOString();
 
-  const inboundMessage = addMessage({
+  const inboundMessage = await addMessage({
     threadId: existingThread.id,
     sender: "brand",
     body: cleanText,
@@ -111,21 +119,27 @@ export async function handleInboundDm(
     externalMessageId: input.externalMessageId ?? null,
   });
 
-  addActivityEvent(
+  await addActivityEvent(
     existingThread.id,
     "brand",
     `Received message: "${cleanText.slice(0, 72)}${cleanText.length > 72 ? "..." : ""}"`
   );
 
-  // Respect manual creator takeover: when AI is paused, record message only
-  if (existingThread.aiPaused) {
-    updateThread(existingThread.id, {
+  const profile = await getCreatorProfile();
+
+  // Respect manual creator takeover, global pause, or manual-only automation mode
+  if (
+    existingThread.aiPaused ||
+    profile.globalAiPaused ||
+    profile.automationMode === "manual"
+  ) {
+    await updateThread(existingThread.id, {
       requiresApproval: false,
       lastBrandMessageAt: nowIso,
       lastMessagePreview: cleanText,
     });
     return {
-      thread: getThreadWithMessages(existingThread.id)!,
+      thread: (await getThreadWithMessages(existingThread.id))!,
       inboundMessage,
       outboundMessage: null,
       decision: null,
@@ -133,10 +147,9 @@ export async function handleInboundDm(
     };
   }
 
-  const profile = getCreatorProfile();
-  const rateCard = listRateCardItems();
-  const brandHistory = getBrandHistoryForThread(existingThread);
-  const fullBefore = getThreadWithMessages(existingThread.id)!;
+  const rateCard = await listRateCardItems(profile.id);
+  const brandHistory = await getBrandHistoryForThread(existingThread);
+  const fullBefore = (await getThreadWithMessages(existingThread.id))!;
 
   const decision = await generateNegotiationDecision({
     profile,
@@ -147,9 +160,17 @@ export async function handleInboundDm(
     brandHistory,
   });
 
+  const droppedPaidUsage =
+    /\b(organic\s*only|without\s*(?:paid\s*)?(?:usage|whitelisting)|no\s*(?:paid\s*)?(?:usage|whitelisting))\b/i.test(
+      cleanText
+    );
+  const basePriorDeliverables = droppedPaidUsage
+    ? existingThread.deliverables.filter((d) => !/usage|whitelist/i.test(d))
+    : existingThread.deliverables;
+
   const mergedDeliverables = Array.from(
     new Set([
-      ...existingThread.deliverables,
+      ...basePriorDeliverables,
       ...decision.extractedDeal.deliverables,
     ])
   );
@@ -158,6 +179,12 @@ export async function handleInboundDm(
   let outboundMessage: Message;
   let requiresApproval = decision.requiresApproval;
   let approvalReason = decision.approvalReason;
+
+  if (profile.automationMode === "draft_only" && !requiresApproval) {
+    requiresApproval = true;
+    approvalReason =
+      "Draft-only assistance mode is active — review before sending.";
+  }
 
   // Enforce 24-hour Instagram messaging window even for automatic replies
   if (!requiresApproval && input.source === "instagram") {
@@ -183,6 +210,7 @@ export async function handleInboundDm(
         ? await sendInstagramDm(existingThread.igSenderId, decision.suggestedReply)
         : {
             delivered: true,
+            uncertain: false,
             channel: "simulator" as const,
             externalMessageId: `sim_auto_${Date.now()}`,
           };
@@ -191,7 +219,7 @@ export async function handleInboundDm(
       deliveryWarning = delivery.warning;
     }
 
-    outboundMessage = addMessage({
+    outboundMessage = await addMessage({
       threadId: existingThread.id,
       sender: "ai_auto",
       body: decision.suggestedReply,
@@ -203,13 +231,34 @@ export async function handleInboundDm(
       externalMessageId: delivery.externalMessageId,
     });
 
-    addActivityEvent(
+    const outbox = await createOutboundDelivery({
+      creatorId: profile.id,
+      threadId: existingThread.id,
+      messageId: outboundMessage.id,
+      approvalId: null,
+      channel: delivery.channel,
+      recipientId: existingThread.igSenderId,
+      body: decision.suggestedReply,
+      status: delivery.delivered
+        ? "sent"
+        : delivery.uncertain
+          ? "delivery_uncertain"
+          : "failed",
+      idempotencyKey: `auto:${outboundMessage.id}`,
+    });
+    await updateOutboundDeliveryStatus(outbox.id, {
+      externalMessageId: delivery.externalMessageId,
+      errorMessage: delivery.warning ?? null,
+      incrementAttempt: true,
+    });
+
+    await addActivityEvent(
       existingThread.id,
       "assistant",
       "Sent automatic qualification reply"
     );
   } else {
-    outboundMessage = addMessage({
+    outboundMessage = await addMessage({
       threadId: existingThread.id,
       sender: "ai_approved",
       body: decision.suggestedReply,
@@ -221,7 +270,7 @@ export async function handleInboundDm(
       externalMessageId: null,
     });
 
-    addActivityEvent(
+    await addActivityEvent(
       existingThread.id,
       "assistant",
       `Prepared draft awaiting creator approval (${approvalReason ?? "Commercial review"})`
@@ -241,7 +290,7 @@ export async function handleInboundDm(
     }
   }
 
-  const updated = updateThread(existingThread.id, {
+  const updated = await updateThread(existingThread.id, {
     brandName: decision.extractedDeal.brandName ?? existingThread.brandName,
     contactEmail:
       decision.extractedDeal.contactEmail ?? existingThread.contactEmail,
@@ -261,11 +310,22 @@ export async function handleInboundDm(
     usageRightsRequested:
       decision.extractedDeal.usageRightsRequested ??
       existingThread.usageRightsRequested,
+    usageStartDate:
+      decision.extractedDeal.usageStartDate ?? existingThread.usageStartDate,
+    usageEndDate:
+      decision.extractedDeal.usageEndDate ?? existingThread.usageEndDate,
     exclusivityRequested:
       decision.extractedDeal.exclusivityRequested ??
       existingThread.exclusivityRequested,
+    exclusivityCategory:
+      decision.extractedDeal.exclusivityCategory ??
+      existingThread.exclusivityCategory,
+    exclusivityEndDate:
+      decision.extractedDeal.exclusivityEndDate ??
+      existingThread.exclusivityEndDate,
     timeline: decision.extractedDeal.timeline ?? existingThread.timeline,
     missingRequirements: decision.extractedDeal.missingRequirements,
+    suitability: decision.suitability,
     dealRevision: nextRevision,
     requiresApproval,
     lastBrandMessageAt: nowIso,
@@ -273,13 +333,22 @@ export async function handleInboundDm(
   });
 
   if (requiresApproval) {
-    const approval = createApprovalRecord({
+    const approval = await createApprovalRecord({
       creatorId: profile.id,
       threadId: updated.id,
       messageId: outboundMessage.id,
       messageBody: outboundMessage.body,
       dealRevision: updated.dealRevision,
       rateCardVersion: profile.rateCardVersion,
+    });
+
+    await addNotification({
+      creatorId: profile.id,
+      category: "approvals",
+      title: `Approval needed: ${updated.brandName || updated.senderName}`,
+      body: approvalReason || "Prepared commercial draft awaits your review.",
+      threadId: updated.id,
+      dedupeKey: `approval:${approval.id}`,
     });
 
     await sendTelegramApprovalAlert({
@@ -291,7 +360,7 @@ export async function handleInboundDm(
   }
 
   return {
-    thread: getThreadWithMessages(existingThread.id)!,
+    thread: (await getThreadWithMessages(existingThread.id))!,
     inboundMessage,
     outboundMessage,
     decision: {
@@ -308,18 +377,36 @@ export async function handleCreatorInstagramEcho(input: {
   text: string;
   externalMessageId: string;
 }): Promise<{ pausedThreadId: string | null }> {
-  if (findMessageByExternalId(input.externalMessageId)) {
+  // Distinguish assistant-originated echo events from genuine manual replies
+  if (
+    (await findMessageByExternalId(input.externalMessageId)) ||
+    (await findOutboundDeliveryByExternalId(input.externalMessageId))
+  ) {
     return { pausedThreadId: null };
   }
 
-  const existing = findThreadByIgSenderId(input.recipientIgId);
+  const existing = await findThreadByIgSenderId(input.recipientIgId);
   if (!existing) {
     return { pausedThreadId: null };
   }
 
-  rejectPendingMessagesForThread(existing.id);
+  const full = await getThreadWithMessages(existing.id);
+  const normalizedEcho = input.text.trim();
+  const recentAssistantMatch = full?.messages.some(
+    (m) =>
+      (m.sender === "ai_auto" || m.sender === "ai_approved") &&
+      m.status === "sent" &&
+      m.body.trim() === normalizedEcho &&
+      Date.now() - Date.parse(m.createdAt) < 30_000
+  );
+  if (recentAssistantMatch) {
+    return { pausedThreadId: null };
+  }
 
-  addMessage({
+  await rejectPendingMessagesForThread(existing.id);
+  await invalidatePendingApprovals(existing.id);
+
+  await addMessage({
     threadId: existing.id,
     sender: "creator",
     body: input.text,
@@ -328,17 +415,26 @@ export async function handleCreatorInstagramEcho(input: {
     externalMessageId: input.externalMessageId,
   });
 
-  updateThread(existing.id, {
+  await updateThread(existing.id, {
     aiPaused: true,
     requiresApproval: false,
     lastMessagePreview: input.text,
   });
 
-  addActivityEvent(
+  await addActivityEvent(
     existing.id,
     "creator",
     "Manual Instagram reply detected — assistant paused automatically"
   );
+
+  await addNotification({
+    creatorId: existing.creatorId,
+    category: "collaboration_updates",
+    title: `Manual takeover: ${existing.brandName || existing.senderName}`,
+    body: "You replied directly on Instagram, so CreatorKit paused the assistant for this conversation.",
+    threadId: existing.id,
+    dedupeKey: `takeover:${existing.id}:${input.externalMessageId}`,
+  });
 
   return { pausedThreadId: existing.id };
 }
@@ -355,12 +451,12 @@ export async function approvePendingReply(input: {
   alreadyProcessed?: boolean;
   deliveryWarning?: string;
 }> {
-  const full = getThreadWithMessages(input.threadId);
+  const full = await getThreadWithMessages(input.threadId);
   if (!full) {
     throw new Error("Conversation not found.");
   }
 
-  const profile = getCreatorProfile();
+  const profile = await getCreatorProfile();
   const pending = input.messageId
     ? full.messages.find(
         (m) => m.id === input.messageId && m.status === "pending_approval"
@@ -375,7 +471,7 @@ export async function approvePendingReply(input: {
     };
   }
 
-  const activeApproval = getActiveApprovalForThread(full.id);
+  const activeApproval = await getActiveApprovalForThread(full.id);
   if (input.approvalToken && (!activeApproval || activeApproval.token !== input.approvalToken)) {
     return {
       thread: full,
@@ -387,14 +483,14 @@ export async function approvePendingReply(input: {
 
   if (activeApproval) {
     if (Date.parse(activeApproval.expiresAt) < Date.now()) {
-      invalidatePendingApprovals(full.id);
+      await invalidatePendingApprovals(full.id);
       throw new Error("This approval expired. Please regenerate a fresh draft.");
     }
     if (
       activeApproval.dealRevision !== full.dealRevision ||
       activeApproval.rateCardVersion !== profile.rateCardVersion
     ) {
-      invalidatePendingApprovals(full.id);
+      await invalidatePendingApprovals(full.id);
       throw new Error(
         "Deal terms or rate card changed since this draft was created. Please regenerate the draft."
       );
@@ -406,7 +502,7 @@ export async function approvePendingReply(input: {
         .update(pending.body)
         .digest("hex");
       if (currentHash !== activeApproval.messageHash) {
-        invalidatePendingApprovals(full.id);
+        await invalidatePendingApprovals(full.id);
         throw new Error("Draft integrity check failed. Please regenerate.");
       }
     }
@@ -426,45 +522,91 @@ export async function approvePendingReply(input: {
     }
   }
 
-  // Single-use atomic approval consumption (Scenario I)
-  if (activeApproval) {
-    const consumed = consumeApprovalRecord(activeApproval.id);
-    if (!consumed) {
-      return {
-        thread: getThreadWithMessages(full.id)!,
-        sentMessage: pending,
-        alreadyProcessed: true,
-      };
-    }
-  }
-
   const finalBody = input.editedBody?.trim() || pending.body;
   const wasEdited = Boolean(
     input.editedBody?.trim() && input.editedBody.trim() !== pending.body
   );
+
+  // Single-use atomic approval claim + transactional outbox entry (Scenario I)
+  let outboxId: string | null = null;
+  if (activeApproval) {
+    const claim = await claimApprovalAndCreateOutbox({
+      approvalId: activeApproval.id,
+      creatorId: profile.id,
+      threadId: full.id,
+      messageId: pending.id,
+      channel: full.source,
+      recipientId: full.igSenderId,
+      body: finalBody,
+      idempotencyKey: `apr_claim:${activeApproval.id}`,
+    });
+    if (!claim.claimed) {
+      if (claim.reason === "expired") {
+        throw new Error("This approval expired. Please regenerate a fresh draft.");
+      }
+      return {
+        thread: (await getThreadWithMessages(full.id))!,
+        sentMessage: pending,
+        alreadyProcessed: true,
+        deliveryWarning: "This approval request was already processed or invalidated.",
+      };
+    }
+    outboxId = claim.delivery?.id ?? null;
+  } else {
+    const outbox = await createOutboundDelivery({
+      creatorId: profile.id,
+      threadId: full.id,
+      messageId: pending.id,
+      approvalId: null,
+      channel: full.source,
+      recipientId: full.igSenderId,
+      body: finalBody,
+      status: "approved",
+      idempotencyKey: `msg_claim:${pending.id}`,
+    });
+    outboxId = outbox.id;
+  }
+
+  if (outboxId) {
+    await updateOutboundDeliveryStatus(outboxId, { status: "sending" });
+  }
 
   const delivery =
     full.source === "instagram"
       ? await sendInstagramDm(full.igSenderId, finalBody)
       : {
           delivered: true,
+          uncertain: false,
           channel: "simulator" as const,
           externalMessageId: `sim_app_${Date.now()}`,
         };
 
-  const sentMessage = updateMessage(pending.id, {
+  if (outboxId) {
+    await updateOutboundDeliveryStatus(outboxId, {
+      status: delivery.delivered
+        ? "sent"
+        : delivery.uncertain
+          ? "delivery_uncertain"
+          : "failed",
+      externalMessageId: delivery.externalMessageId,
+      errorMessage: delivery.warning ?? null,
+      incrementAttempt: true,
+    });
+  }
+
+  const sentMessage = await updateMessage(pending.id, {
     body: finalBody,
     status: "sent",
     sender: wasEdited ? "creator" : "ai_approved",
     externalMessageId: delivery.externalMessageId,
   });
 
-  updateThread(full.id, {
+  await updateThread(full.id, {
     requiresApproval: false,
     lastMessagePreview: finalBody,
   });
 
-  addActivityEvent(
+  await addActivityEvent(
     full.id,
     "creator",
     wasEdited
@@ -472,8 +614,19 @@ export async function approvePendingReply(input: {
       : "Approved and sent assistant reply"
   );
 
+  if (delivery.uncertain) {
+    await addNotification({
+      creatorId: profile.id,
+      category: "integration_issues",
+      title: `Delivery check needed: ${full.brandName || full.senderName}`,
+      body: delivery.warning || "Instagram confirmation was interrupted. Verify before resending.",
+      threadId: full.id,
+      dedupeKey: `uncertain:${outboxId ?? pending.id}`,
+    });
+  }
+
   return {
-    thread: getThreadWithMessages(full.id)!,
+    thread: (await getThreadWithMessages(full.id))!,
     sentMessage,
     deliveryWarning: delivery.delivered ? undefined : delivery.warning,
   };
@@ -484,7 +637,7 @@ export async function confirmDealAgreement(input: {
   agreedTotal: number;
   confirmedPostDate?: string | null;
 }): Promise<ThreadWithMessages> {
-  const full = getThread(input.threadId);
+  const full = await getThread(input.threadId);
   if (!full) {
     throw new Error("Collaboration not found.");
   }
@@ -495,7 +648,7 @@ export async function confirmDealAgreement(input: {
     throw new Error(check.reason);
   }
 
-  updateThread(full.id, {
+  await updateThread(full.id, {
     stage: "agreed",
     agreedTotal: Math.max(0, Math.round(input.agreedTotal)),
     requiresApproval: false,
@@ -509,15 +662,15 @@ export async function confirmDealAgreement(input: {
         : full.paymentStatus,
   });
 
-  rejectPendingMessagesForThread(full.id);
-  ensureDefaultChecklistForThread(full.id, input.confirmedPostDate);
-  addActivityEvent(
+  await rejectPendingMessagesForThread(full.id);
+  await ensureDefaultChecklistForThread(full.id, input.confirmedPostDate);
+  await addActivityEvent(
     full.id,
     "creator",
     `Confirmed collaboration agreement (${full.currency} ${Math.round(input.agreedTotal).toLocaleString()})`
   );
 
-  return getThreadWithMessages(full.id)!;
+  return (await getThreadWithMessages(full.id))!;
 }
 
 export async function regenerateDraftReply(input: {
@@ -528,7 +681,7 @@ export async function regenerateDraftReply(input: {
   draftMessage: Message;
   decision: AgentDecision;
 }> {
-  const full = getThreadWithMessages(input.threadId);
+  const full = await getThreadWithMessages(input.threadId);
   if (!full) {
     throw new Error("Conversation not found.");
   }
@@ -541,11 +694,11 @@ export async function regenerateDraftReply(input: {
     throw new Error("No incoming brand message found to draft against.");
   }
 
-  rejectPendingMessagesForThread(full.id);
+  await rejectPendingMessagesForThread(full.id);
 
-  const profile = getCreatorProfile();
-  const rateCard = listRateCardItems();
-  const brandHistory = getBrandHistoryForThread(full);
+  const profile = await getCreatorProfile();
+  const rateCard = await listRateCardItems();
+  const brandHistory = await getBrandHistoryForThread(full);
 
   const decision = await generateNegotiationDecision({
     profile,
@@ -557,7 +710,7 @@ export async function regenerateDraftReply(input: {
     creatorGuidance: input.creatorGuidance,
   });
 
-  const draftMessage = addMessage({
+  const draftMessage = await addMessage({
     threadId: full.id,
     sender: "ai_approved",
     body: decision.suggestedReply,
@@ -570,7 +723,7 @@ export async function regenerateDraftReply(input: {
     externalMessageId: null,
   });
 
-  const updated = updateThread(full.id, {
+  const updated = await updateThread(full.id, {
     quotedTotal: decision.quotedTotal ?? full.quotedTotal,
     floorTotal: decision.floorTotal ?? full.floorTotal,
     dealRevision: full.dealRevision + 1,
@@ -578,7 +731,7 @@ export async function regenerateDraftReply(input: {
     aiPaused: false,
   });
 
-  createApprovalRecord({
+  await createApprovalRecord({
     creatorId: profile.id,
     threadId: updated.id,
     messageId: draftMessage.id,
@@ -587,14 +740,14 @@ export async function regenerateDraftReply(input: {
     rateCardVersion: profile.rateCardVersion,
   });
 
-  addActivityEvent(
+  await addActivityEvent(
     full.id,
     "creator",
     `Regenerated draft with instruction: "${input.creatorGuidance}"`
   );
 
   return {
-    thread: getThreadWithMessages(full.id)!,
+    thread: (await getThreadWithMessages(full.id))!,
     draftMessage,
     decision,
   };
@@ -610,7 +763,7 @@ export async function sendManualReply(input: {
   blockedByWindow?: boolean;
   deliveryWarning?: string;
 }> {
-  const full = getThreadWithMessages(input.threadId);
+  const full = await getThreadWithMessages(input.threadId);
   if (!full) {
     throw new Error("Conversation not found.");
   }
@@ -633,7 +786,7 @@ export async function sendManualReply(input: {
     }
   }
 
-  rejectPendingMessagesForThread(full.id);
+  await rejectPendingMessagesForThread(full.id);
 
   const delivery =
     full.source === "instagram"
@@ -644,7 +797,7 @@ export async function sendManualReply(input: {
           externalMessageId: `sim_man_${Date.now()}`,
         };
 
-  const sentMessage = addMessage({
+  const sentMessage = await addMessage({
     threadId: full.id,
     sender: "creator",
     body: cleanBody,
@@ -653,16 +806,16 @@ export async function sendManualReply(input: {
     externalMessageId: delivery.externalMessageId,
   });
 
-  updateThread(full.id, {
+  await updateThread(full.id, {
     requiresApproval: false,
     aiPaused: input.pauseAi ?? true,
     lastMessagePreview: cleanBody,
   });
 
-  addActivityEvent(full.id, "creator", "Sent manual reply");
+  await addActivityEvent(full.id, "creator", "Sent manual reply");
 
   return {
-    thread: getThreadWithMessages(full.id)!,
+    thread: (await getThreadWithMessages(full.id))!,
     sentMessage,
     deliveryWarning: delivery.delivered ? undefined : delivery.warning,
   };
@@ -672,12 +825,12 @@ export async function declineDealThread(input: {
   threadId: string;
   sendPoliteDecline?: boolean;
 }): Promise<{ thread: ThreadWithMessages; deliveryWarning?: string }> {
-  const full = getThreadWithMessages(input.threadId);
+  const full = await getThreadWithMessages(input.threadId);
   if (!full) {
     throw new Error("Conversation not found.");
   }
 
-  rejectPendingMessagesForThread(full.id);
+  await rejectPendingMessagesForThread(full.id);
 
   let deliveryWarning: string | undefined;
   let preview = full.lastMessagePreview;
@@ -704,7 +857,7 @@ export async function declineDealThread(input: {
       if (!delivery.delivered && delivery.warning) {
         deliveryWarning = delivery.warning;
       }
-      addMessage({
+      await addMessage({
         threadId: full.id,
         sender: "creator",
         body: politeBody,
@@ -716,13 +869,13 @@ export async function declineDealThread(input: {
     }
   }
 
-  updateThread(full.id, {
+  await updateThread(full.id, {
     stage: "declined",
     requiresApproval: false,
     lastMessagePreview: preview,
   });
 
-  addActivityEvent(
+  await addActivityEvent(
     full.id,
     "creator",
     input.sendPoliteDecline
@@ -731,22 +884,22 @@ export async function declineDealThread(input: {
   );
 
   return {
-    thread: getThreadWithMessages(full.id)!,
+    thread: (await getThreadWithMessages(full.id))!,
     deliveryWarning,
   };
 }
 
-export function draftPaymentFollowUp(input: {
+export async function draftPaymentFollowUp(input: {
   threadId: string;
   paymentId?: string;
-}): {
+}): Promise<{
   thread: ThreadWithMessages;
   draftMessage: Message;
-} {
-  const full = getThreadWithMessages(input.threadId);
+}> {
+  const full = await getThreadWithMessages(input.threadId);
   if (!full) throw new Error("Collaboration not found.");
-  const profile = getCreatorProfile();
-  const payments = listPayments(full.id);
+  const profile = await getCreatorProfile();
+  const payments = await listPayments(full.id);
   const targetPayment = input.paymentId
     ? payments.find((p) => p.id === input.paymentId)
     : payments.find((p) => p.status === "overdue" || p.status === "pending");
@@ -773,9 +926,9 @@ export function draftPaymentFollowUp(input: {
 
   const body = `Hi ${full.senderName.split(" ")[0] || "there"}, hope your week is going smoothly! Following up gently on the ${targetPayment.kind} payment of ${sym}${targetPayment.amount.toLocaleString()}${invoicePart}${duePart}. Could you share an update on the settlement timeline? Thank you!`;
 
-  rejectPendingMessagesForThread(full.id);
+  await rejectPendingMessagesForThread(full.id);
 
-  const draftMessage = addMessage({
+  const draftMessage = await addMessage({
     threadId: full.id,
     sender: "ai_approved",
     body,
@@ -787,12 +940,12 @@ export function draftPaymentFollowUp(input: {
     externalMessageId: null,
   });
 
-  const updated = updateThread(full.id, {
+  const updated = await updateThread(full.id, {
     requiresApproval: true,
     dealRevision: full.dealRevision + 1,
   });
 
-  createApprovalRecord({
+  await createApprovalRecord({
     creatorId: profile.id,
     threadId: updated.id,
     messageId: draftMessage.id,
@@ -801,14 +954,14 @@ export function draftPaymentFollowUp(input: {
     rateCardVersion: profile.rateCardVersion,
   });
 
-  addActivityEvent(
+  await addActivityEvent(
     full.id,
     "assistant",
     "Prepared polite payment follow-up draft for review"
   );
 
   return {
-    thread: getThreadWithMessages(full.id)!,
+    thread: (await getThreadWithMessages(full.id))!,
     draftMessage,
   };
 }

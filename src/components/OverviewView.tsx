@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Pause, Play, Plus } from "lucide-react";
 import type {
   CreatorProfile,
   DealTask,
@@ -17,6 +17,9 @@ interface OverviewViewProps {
   payments: PaymentRecord[];
   onOpenThread: (threadId: string) => void;
   onOpenDeal: (threadId: string) => void;
+  onOpenApprovalCentre: () => void;
+  onOpenNewInquiry: () => void;
+  onToggleGlobalPause: (paused: boolean) => Promise<void>;
   onNavigate: (
     tab:
       | "inbox"
@@ -44,6 +47,9 @@ export function OverviewView({
   payments,
   onOpenThread,
   onOpenDeal,
+  onOpenApprovalCentre,
+  onOpenNewInquiry,
+  onToggleGlobalPause,
   onNavigate,
 }: OverviewViewProps) {
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -62,6 +68,14 @@ export function OverviewView({
   const awaitingApproval = threads.filter(
     (t) => !t.archived && t.requiresApproval
   );
+  const qualifiedCount = threads.filter(
+    (t) => !t.archived && t.intent !== "fan_dm" && t.intent !== "spam"
+  ).length;
+  const awaitingBrandReply = activeCollaborations.filter(
+    (t) =>
+      !t.requiresApproval &&
+      (t.stage === "qualifying" || t.stage === "quoted" || t.stage === "negotiating")
+  ).length;
 
   const agreedDeals = threads.filter((t) => t.stage === "agreed");
   const totalAgreed = agreedDeals.reduce(
@@ -225,8 +239,46 @@ export function OverviewView({
 
         {/* Right: Assistant Summary Panel */}
         <aside className="rounded-[10px] border border-[#DED8CD] bg-[#EAE4D8]/65 p-6 lg:col-span-5 space-y-4">
-          <SectionLabel>Assistant summary</SectionLabel>
-          {awaitingApproval.length > 0 ? (
+          <div className="flex items-center justify-between gap-2">
+            <SectionLabel>Assistant summary</SectionLabel>
+            <button
+              type="button"
+              onClick={() => onToggleGlobalPause(!profile.globalAiPaused)}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[6px] border border-[#DED8CD] bg-[#FFFDF9] px-2.5 text-[12px] font-medium text-[#292824] hover:border-[#843C48]/50"
+            >
+              {profile.globalAiPaused ? (
+                <>
+                  <Play className="h-3.5 w-3.5 text-[#527052]" />
+                  Resume AI
+                </>
+              ) : (
+                <>
+                  <Pause className="h-3.5 w-3.5 text-[#843C48]" />
+                  Pause AI
+                </>
+              )}
+            </button>
+          </div>
+          {profile.globalAiPaused ? (
+            <>
+              <h2 className="font-editorial text-[24px] leading-snug text-[#292824]">
+                Assistant is paused.
+              </h2>
+              <p className="text-[14px] leading-relaxed text-[#77736C]">
+                Incoming brand DMs are still logged safely, and zero replies or drafts will be prepared until you resume assistance.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <StudioButton onClick={() => onToggleGlobalPause(false)}>
+                  <Play className="h-4 w-4" />
+                  Resume assistant
+                </StudioButton>
+                <StudioButton variant="secondary" onClick={onOpenNewInquiry}>
+                  <Plus className="h-4 w-4" />
+                  Add inquiry
+                </StudioButton>
+              </div>
+            </>
+          ) : awaitingApproval.length > 0 ? (
             <>
               <h2 className="font-editorial text-[24px] leading-snug text-[#292824]">
                 {awaitingApproval.length}{" "}
@@ -235,13 +287,18 @@ export function OverviewView({
                   : "decisions need you."}
               </h2>
               <p className="text-[14px] leading-relaxed text-[#77736C]">
-                I&rsquo;ve prepared responses for your latest brand inquiries
-                using your rate card. Nothing will be sent without your sign-off.
+                Tracking {qualifiedCount} commercial inquiries · {awaitingApproval.length} awaiting your sign-off · {awaitingBrandReply} awaiting brand replies.
               </p>
-              <StudioButton onClick={() => onNavigate("inbox")}>
-                Review offers
-                <ArrowRight className="h-4 w-4" />
-              </StudioButton>
+              <div className="flex flex-wrap gap-2">
+                <StudioButton onClick={onOpenApprovalCentre}>
+                  Review offers
+                  <ArrowRight className="h-4 w-4" />
+                </StudioButton>
+                <StudioButton variant="secondary" onClick={onOpenNewInquiry}>
+                  <Plus className="h-4 w-4" />
+                  Add inquiry
+                </StudioButton>
+              </div>
             </>
           ) : (
             <>
@@ -249,15 +306,22 @@ export function OverviewView({
                 Your inbox is calm.
               </h2>
               <p className="text-[14px] leading-relaxed text-[#77736C]">
-                No drafts are waiting for review. You can inspect ongoing
-                collaborations or test a new inquiry in Integrations.
+                {threads.length === 0
+                  ? "No collaborations yet. Connect Instagram or add your first brand inquiry to get started."
+                  : `Tracking ${qualifiedCount} inquiries with zero drafts waiting for review.`}
               </p>
-              <StudioButton
-                variant="secondary"
-                onClick={() => onNavigate("deals")}
-              >
-                View collaborations
-              </StudioButton>
+              <div className="flex flex-wrap gap-2">
+                <StudioButton onClick={onOpenNewInquiry}>
+                  <Plus className="h-4 w-4" />
+                  Add brand inquiry
+                </StudioButton>
+                <StudioButton
+                  variant="secondary"
+                  onClick={() => onNavigate("deals")}
+                >
+                  View collaborations
+                </StudioButton>
+              </div>
             </>
           )}
         </aside>
