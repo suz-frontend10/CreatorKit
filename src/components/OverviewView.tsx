@@ -1,6 +1,12 @@
 "use client";
 
 import { ArrowRight, Pause, Play, Plus } from "lucide-react";
+import {
+  addDaysIso,
+  formatDateInTimezone,
+  formatDisplayDateInTimezone,
+  getHourInTimezone,
+} from "@/lib/timezone";
 import type {
   CreatorProfile,
   DealTask,
@@ -52,10 +58,10 @@ export function OverviewView({
   onToggleGlobalPause,
   onNavigate,
 }: OverviewViewProps) {
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const nextWeekIso = new Date(Date.now() + 7 * 86_400_000)
-    .toISOString()
-    .slice(0, 10);
+  const now = new Date();
+  const todayIso = formatDateInTimezone(now, profile.timezone);
+  const nextWeekIso = addDaysIso(todayIso, 7);
+  const twoWeeksIso = addDaysIso(todayIso, 14);
 
   const activeCollaborations = threads.filter(
     (t) =>
@@ -67,6 +73,21 @@ export function OverviewView({
   );
   const awaitingApproval = threads.filter(
     (t) => !t.archived && t.requiresApproval
+  );
+  const expiredApprovalThreads = threads.filter(
+    (t) =>
+      !t.archived &&
+      t.stage !== "declined" &&
+      !t.requiresApproval &&
+      t.latestApproval?.status === "expired"
+  );
+  const expiringUsageRights = threads.filter(
+    (t) =>
+      !t.archived &&
+      t.stage === "agreed" &&
+      Boolean(t.usageEndDate) &&
+      (t.usageEndDate ?? "") >= todayIso &&
+      (t.usageEndDate ?? "") <= twoWeeksIso
   );
   const qualifiedCount = threads.filter(
     (t) => !t.archived && t.intent !== "fan_dm" && t.intent !== "spam"
@@ -94,9 +115,18 @@ export function OverviewView({
       : Math.max(0, totalAgreed - revenueReceived);
 
   const overduePayments = payments.filter((p) => p.status === "overdue");
-  const upcomingTasks = tasks.filter(
-    (t) => !t.completed && t.dueDate && t.dueDate <= nextWeekIso
-  );
+  const overdueTasks = tasks
+    .filter((t) => !t.completed && Boolean(t.dueDate) && (t.dueDate ?? "") < todayIso)
+    .sort((a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? ""));
+  const dueTodayOrSoonTasks = tasks
+    .filter(
+      (t) =>
+        !t.completed &&
+        Boolean(t.dueDate) &&
+        (t.dueDate ?? "") >= todayIso &&
+        (t.dueDate ?? "") <= nextWeekIso
+    )
+    .sort((a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? ""));
   const missingInfoThreads = activeCollaborations.filter(
     (t) =>
       !t.requiresApproval &&
@@ -117,27 +147,48 @@ export function OverviewView({
       tagClass: "border-[#D8BEC3] bg-[#EADADD] text-[#6B303A]",
       action: () => onOpenThread(t.id),
     })),
+    ...expiredApprovalThreads.map((t) => ({
+      id: `exp-${t.id}`,
+      title: `Expired draft requires redraft: ${t.brandName || t.senderName}`,
+      detail: `Previous approval window lapsed · Open Inbox to regenerate draft`,
+      tag: "Expired draft",
+      tagClass: "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]",
+      action: () => onOpenThread(t.id),
+    })),
     ...overduePayments.map((p) => ({
       id: `pay-${p.id}`,
       title: `Overdue payment from ${p.brandName}`,
       detail: `${formatMoney(p.amount, p.currency)} due on ${p.dueDate}`,
-      tag: "Overdue",
+      tag: "Overdue payment",
       tagClass: "border-[#E5C8C9] bg-[#F7E8E8] text-[#822C2F]",
       action: () => onNavigate("payments"),
     })),
-    ...upcomingTasks.map((task) => {
-      const isOverdue = Boolean(task.dueDate && task.dueDate < todayIso);
-      return {
-        id: `tsk-${task.id}`,
-        title: `${task.brandName} — ${task.title}`,
-        detail: `${task.isContractual ? "Confirmed deadline" : "Scheduled"} · ${task.dueDate}`,
-        tag: isOverdue ? "Overdue" : "Due soon",
-        tagClass: isOverdue
-          ? "border-[#E5C8C9] bg-[#F7E8E8] text-[#822C2F]"
-          : "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]",
-        action: () => onNavigate("calendar"),
-      };
-    }),
+    ...overdueTasks.map((task) => ({
+      id: `ovd-${task.id}`,
+      title: `${task.brandName} — ${task.title}`,
+      detail: `${task.isContractual ? "Confirmed deadline" : "Scheduled"} · Was due ${task.dueDate}`,
+      tag: "Overdue task",
+      tagClass: "border-[#E5C8C9] bg-[#F7E8E8] text-[#822C2F]",
+      action: () => onNavigate("calendar"),
+    })),
+    ...dueTodayOrSoonTasks.map((task) => ({
+      id: `tsk-${task.id}`,
+      title: `${task.brandName} — ${task.title}`,
+      detail: `${task.isContractual ? "Confirmed deadline" : "Scheduled"} · ${
+        task.dueDate === todayIso ? "Due today" : task.dueDate
+      }`,
+      tag: task.dueDate === todayIso ? "Due today" : "This week",
+      tagClass: "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]",
+      action: () => onNavigate("calendar"),
+    })),
+    ...expiringUsageRights.map((t) => ({
+      id: `rig-${t.id}`,
+      title: `Usage rights expiring for ${t.brandName || t.senderName}`,
+      detail: `${t.usageRightsRequested || "Licensed usage"} ends ${t.usageEndDate}`,
+      tag: "Rights expiring",
+      tagClass: "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]",
+      action: () => onOpenDeal(t.id),
+    })),
     ...missingInfoThreads.map((t) => ({
       id: `miss-${t.id}`,
       title: `Awaiting campaign details from ${t.brandName || t.senderName}`,
@@ -148,20 +199,22 @@ export function OverviewView({
     })),
   ];
 
-  const hour = new Date().getHours();
+  const hour = getHourInTimezone(now, profile.timezone);
   const greeting =
     hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const firstName = profile.displayName.split(" ")[0] || profile.displayName;
-  const formattedDate = new Date().toLocaleDateString("en-IN", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
+  const formattedDate = formatDisplayDateInTimezone(now, profile.timezone);
 
   const attentionCount = deskItems.length;
   const weeklySchedule = tasks
-    .filter((t) => !t.completed && t.dueDate)
+    .filter(
+      (t) =>
+        !t.completed &&
+        Boolean(t.dueDate) &&
+        (t.dueDate ?? "") >= todayIso &&
+        (t.dueDate ?? "") <= nextWeekIso
+    )
+    .sort((a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? ""))
     .slice(0, 6);
 
   return (
@@ -378,12 +431,17 @@ export function OverviewView({
           )}
         </div>
 
-        {/* Compact Weekly Agenda */}
+        {/* Compact Weekly Agenda (Strictly next 7 calendar days in creator timezone) */}
         <div className="lg:col-span-5 space-y-4">
           <div className="flex items-baseline justify-between border-b border-[#DED8CD] pb-2">
-            <h2 className="font-editorial text-[22px] text-[#292824]">
-              Weekly agenda
-            </h2>
+            <div>
+              <h2 className="font-editorial text-[22px] text-[#292824]">
+                This week&apos;s agenda
+              </h2>
+              <p className="text-[11px] text-[#77736C]">
+                {todayIso} to {nextWeekIso} ({profile.timezone})
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => onNavigate("calendar")}
@@ -395,7 +453,10 @@ export function OverviewView({
 
           {weeklySchedule.length === 0 ? (
             <p className="py-6 text-[14px] text-[#77736C]">
-              No confirmed dates scheduled.
+              No milestones due within the next 7 days.
+              {overdueTasks.length > 0
+                ? ` (${overdueTasks.length} overdue ${overdueTasks.length === 1 ? "item is" : "items are"} prioritized in "On your desk.")`
+                : ""}
             </p>
           ) : (
             <div className="divide-y divide-[#DED8CD]">

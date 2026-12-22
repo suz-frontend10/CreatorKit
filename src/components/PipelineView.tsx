@@ -45,6 +45,7 @@ export function PipelineView({
 }: PipelineViewProps) {
   const [viewMode, setViewMode] = useState<"list" | "board">("list");
   const [stageFilter, setStageFilter] = useState<DealStage | "all">("all");
+  const [visibleListCount, setVisibleListCount] = useState(25);
   const [confirmModal, setConfirmModal] = useState<{
     thread: Thread;
     agreedTotal: number;
@@ -238,7 +239,8 @@ export function PipelineView({
               No collaborations in this stage.
             </p>
           ) : (
-            listItems.map((t) => {
+            <>
+              {listItems.slice(0, visibleListCount).map((t) => {
               const stage = STAGE_META[t.stage];
               return (
                 <div
@@ -309,6 +311,19 @@ export function PipelineView({
                 </div>
               );
             })
+              }
+              {listItems.length > visibleListCount && (
+                <div className="p-3 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleListCount((c) => c + 25)}
+                    className="rounded-[6px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-1.5 text-[12px] font-medium text-[#292824] hover:bg-[#EAE4D8]"
+                  >
+                    Load more ({listItems.length - visibleListCount} remaining)
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

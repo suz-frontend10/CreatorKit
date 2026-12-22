@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { decryptSecretToken, encryptSecretToken } from "./cryptoTokens";
 import { hashPassword } from "./auth";
 import {
   checkDatabaseHealth,
@@ -10,17 +11,20 @@ import {
 import type {
   ActivityEvent,
   ApprovalRecord,
+  ApprovalStatus,
   AutomationMode,
   BackgroundJob,
   BackgroundJobType,
   BrandRecord,
   BrandSummary,
+  CommercialAuditLog,
   CreatorAvailability,
   CreatorProfile,
   DealStage,
   DealTask,
   DealTaskCategory,
   DeliveryStatus,
+  InstagramConnectionRecord,
   Message,
   MessageIntent,
   MessageSender,
@@ -31,6 +35,7 @@ import type {
   OutboundDeliveryStatus,
   PaymentRecord,
   PaymentStatus,
+  PricingBreakdown,
   PricingType,
   RateCardItem,
   RateItemKind,
@@ -220,11 +225,19 @@ async function initSchemaAndSeed(client: DbClient): Promise<void> {
       message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
       message_hash TEXT NOT NULL,
       deal_revision INTEGER NOT NULL,
+      brand_offer_version INTEGER NOT NULL DEFAULT 1,
       rate_card_version INTEGER NOT NULL,
-      status TEXT NOT NULL DEFAULT 'pending',
+      proposed_budget INTEGER,
+      quoted_total INTEGER,
+      commercial_terms_json TEXT NOT NULL DEFAULT '{}',
+      pricing_snapshot_json TEXT,
+      status TEXT NOT NULL DEFAULT 'pending_approval',
       expires_at TEXT NOT NULL,
+      approved_at TEXT,
+      approved_by TEXT,
       consumed_at TEXT,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT ''
     );
 
     CREATE INDEX IF NOT EXISTS idx_approvals_thread_status ON approvals(thread_id, status);
@@ -344,10 +357,46 @@ async function initSchemaAndSeed(client: DbClient): Promise<void> {
     );
 
     CREATE INDEX IF NOT EXISTS idx_ai_usage_creator_created ON ai_usage_logs(creator_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id TEXT PRIMARY KEY,
+      creator_id INTEGER NOT NULL,
+      thread_id TEXT,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      details_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_creator_created ON audit_logs(creator_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS instagram_connections (
+      creator_id INTEGER PRIMARY KEY,
+      ig_user_id TEXT NOT NULL,
+      ig_username TEXT,
+      encrypted_access_token TEXT NOT NULL,
+      auth_kind TEXT NOT NULL DEFAULT 'instagram_login',
+      expires_at TEXT,
+      scopes_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'connected',
+      updated_at TEXT NOT NULL
+    );
   `);
 
-  // Safe migrations for existing local SQLite databases
+  // Safe migrations for existing databases
   await ensureColumn(client, "creator_accounts", "session_version", "INTEGER NOT NULL DEFAULT 1");
+  await ensureColumn(client, "creator_accounts", "is_demo_account", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn(client, "creator_profile", "is_demo_account", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn(client, "approvals", "brand_offer_version", "INTEGER NOT NULL DEFAULT 1");
+  await ensureColumn(client, "approvals", "proposed_budget", "INTEGER");
+  await ensureColumn(client, "approvals", "quoted_total", "INTEGER");
+  await ensureColumn(client, "approvals", "commercial_terms_json", "TEXT NOT NULL DEFAULT '{}'");
+  await ensureColumn(client, "approvals", "pricing_snapshot_json", "TEXT");
+  await ensureColumn(client, "approvals", "approved_at", "TEXT");
+  await ensureColumn(client, "approvals", "approved_by", "TEXT");
+  await ensureColumn(client, "approvals", "updated_at", "TEXT NOT NULL DEFAULT ''");
   await ensureColumn(client, "creator_profile", "email", "TEXT NOT NULL DEFAULT 'creator@creatorkit.local'");
   await ensureColumn(client, "creator_profile", "timezone", "TEXT NOT NULL DEFAULT 'Asia/Kolkata'");
   await ensureColumn(client, "creator_profile", "preferred_language", "TEXT NOT NULL DEFAULT 'English'");
@@ -360,6 +409,7 @@ async function initSchemaAndSeed(client: DbClient): Promise<void> {
   await ensureColumn(client, "creator_profile", "global_ai_paused", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(client, "creator_profile", "onboarding_completed", "INTEGER NOT NULL DEFAULT 1");
   await ensureColumn(client, "creator_profile", "share_pricing_in_telegram", "INTEGER NOT NULL DEFAULT 1");
+  await ensureColumn(client, "creator_profile", "telegram_chat_id", "TEXT");
   await ensureColumn(client, "creator_profile", "digest_enabled", "INTEGER NOT NULL DEFAULT 1");
   await ensureColumn(client, "creator_profile", "quiet_hours_start", "TEXT NOT NULL DEFAULT '22:00'");
   await ensureColumn(client, "creator_profile", "quiet_hours_end", "TEXT NOT NULL DEFAULT '08:00'");
@@ -393,6 +443,7 @@ async function initSchemaAndSeed(client: DbClient): Promise<void> {
   await ensureColumn(client, "threads", "payment_terms", "TEXT");
   await ensureColumn(client, "threads", "missing_requirements_json", "TEXT NOT NULL DEFAULT '[]'");
   await ensureColumn(client, "threads", "suitability_json", "TEXT");
+  await ensureColumn(client, "threads", "pricing_snapshot_json", "TEXT");
   await ensureColumn(client, "threads", "deal_revision", "INTEGER NOT NULL DEFAULT 1");
   await ensureColumn(client, "threads", "ai_paused", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(client, "threads", "archived", "INTEGER NOT NULL DEFAULT 0");
@@ -402,6 +453,14 @@ async function initSchemaAndSeed(client: DbClient): Promise<void> {
   await ensureColumn(client, "deal_tasks", "creator_id", "INTEGER NOT NULL DEFAULT 1");
   await ensureColumn(client, "deal_tasks", "is_contractual", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(client, "payments", "creator_id", "INTEGER NOT NULL DEFAULT 1");
+
+  // Normalize legacy approval statuses safely
+  await client.run(
+    "UPDATE approvals SET status = 'pending_approval' WHERE status = 'pending'"
+  );
+  await client.run(
+    "UPDATE approvals SET status = 'superseded' WHERE status = 'invalidated'"
+  );
 
   // Relax legacy single-creator constraints on existing Postgres or SQLite databases
   if (client.dialect === "postgres") {
@@ -847,20 +906,25 @@ async function seedIfEmpty(client: DbClient): Promise<void> {
   }
 }
 
-async function seedSampleWorkspace(client: DbClient): Promise<void> {
+async function seedSampleWorkspace(
+  tx: DbTx,
+  creatorId = 1,
+  idPrefix = ""
+): Promise<void> {
   const now = new Date().toISOString();
+  const p = (id: string) => `${idPrefix}${id}`;
 
   const sampleBrands = [
-    ["brd_lumina", "Lumina Desk", "@luminadesk.in", "Elena Kapoor", "elena@luminadesk.in", "Workspace Accessories", "Prefers concise email briefs after DM alignment", "Responsive team; interested in Q1 desk setup launches.", minutesAgo(200), minutesAgo(15)],
-    ["brd_aeropulse", "AeroPulse Audio", "@aeropulse.audio", "Marcus Nair", null, "Consumer Tech", "DM first, email for brief", "Inbound inquiry for Studio ANC earbuds.", minutesAgo(60), minutesAgo(45)],
-    ["brd_velvet", "Velvet Brew Matcha", "@velvetbrew.matcha", "Riya", null, "Food & Beverage", null, "Reached out with a gifted-only proposal.", minutesAgo(300), minutesAgo(240)],
-    ["brd_nordic", "NordicKey", "@nordickey.tech", "Soren Mehta", "partnerships@nordickey.io", "Mechanical Keyboards", "Fast contract turnaround; 50% advance paid promptly", "Repeat sponsor — reliable payment and clear creative brief.", minutesAgo(2000), minutesAgo(600)],
+    [p("brd_lumina"), "Lumina Desk", "@luminadesk.in", "Elena Kapoor", "elena@luminadesk.in", "Workspace Accessories", "Prefers concise email briefs after DM alignment", "Responsive team; interested in Q1 desk setup launches.", minutesAgo(200), minutesAgo(15)],
+    [p("brd_aeropulse"), "AeroPulse Audio", "@aeropulse.audio", "Marcus Nair", null, "Consumer Tech", "DM first, email for brief", "Inbound inquiry for Studio ANC earbuds.", minutesAgo(60), minutesAgo(45)],
+    [p("brd_velvet"), "Velvet Brew Matcha", "@velvetbrew.matcha", "Riya", null, "Food & Beverage", null, "Reached out with a gifted-only proposal.", minutesAgo(300), minutesAgo(240)],
+    [p("brd_nordic"), "NordicKey", "@nordickey.tech", "Soren Mehta", "partnerships@nordickey.io", "Mechanical Keyboards", "Fast contract turnaround; 50% advance paid promptly", "Repeat sponsor — reliable payment and clear creative brief.", minutesAgo(2000), minutesAgo(600)],
   ];
   for (const b of sampleBrands) {
-    await client.run(
+    await tx.run(
       `INSERT INTO brands (id, creator_id, name, handle, contact_name, contact_email, category, communication_preferences, notes, created_at, updated_at)
-       VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-      b
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+      [b[0], creatorId, b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9]]
     );
   }
 
@@ -872,7 +936,7 @@ async function seedSampleWorkspace(client: DbClient): Promise<void> {
       usage_rights_requested, exclusivity_requested, timeline, payment_terms, missing_requirements_json,
       deal_revision, requires_approval, ai_paused, archived, is_demo, last_brand_message_at,
       last_message_preview, source, created_at, updated_at
-    ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'INR', ?, ?, ?, ?, ?, 1, ?, 0, 0, 1, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'INR', ?, ?, ?, ?, ?, 1, ?, 0, 0, 1, ?, ?, ?, ?, ?)
     ON CONFLICT (id) DO NOTHING`;
 
   const insertMsgSql = `
@@ -884,40 +948,58 @@ async function seedSampleWorkspace(client: DbClient): Promise<void> {
   const insertApprovalSql = `
     INSERT INTO approvals (
       id, token, creator_id, thread_id, message_id, message_hash, deal_revision,
-      rate_card_version, status, expires_at, consumed_at, created_at
-    ) VALUES (?, ?, 1, ?, ?, ?, 1, 1, 'pending', ?, NULL, ?) ON CONFLICT (id) DO NOTHING`;
+      brand_offer_version, rate_card_version, proposed_budget, quoted_total, commercial_terms_json,
+      status, expires_at, consumed_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 1, 1, 1, ?, ?, ?, 'pending_approval', ?, NULL, ?, ?) ON CONFLICT (id) DO NOTHING`;
 
   const insertActivitySql = `
     INSERT INTO activity_events (id, thread_id, actor, summary, created_at)
     VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`;
 
-  const t1 = "thr_lumina_desk";
+  const t1 = p("thr_lumina_desk");
   const m1Draft =
-    "Thank you for sharing the details, Elena! For 1 Instagram Reel, 1 Story Set, and 30-day partnership ad whitelisting, my standard package rate is ₹46,000. Given the strong product fit with my workspace audience, I could offer ₹39,500 for the full bundle — or ₹28,000 if we keep it organic without paid ad whitelisting. Let me know which option works best for your January launch.";
-  await client.run(insertThreadSql, [
-    t1, "brd_lumina", "ig_brand_lumina_01", "@luminadesk.in", "Elena Kapoor", "Lumina Desk",
+    "Thank you for sharing the details, Elena! For 1 Instagram Reel, 1 Story Set, and 30-day partnership ad whitelisting, my standard package rate is ₹46,000. Given the strong product fit with my workspace audience, I could offer ₹39,500 for the full bundle — or ₹28,000 if we keep it organic without paid ad whitelisting. Let me know which option works best for your upcoming launch.";
+  await tx.run(insertThreadSql, [
+    t1, creatorId, p("brd_lumina"), p("ig_brand_lumina_01"), "@luminadesk.in", "Elena Kapoor", "Lumina Desk",
     "elena@luminadesk.in", "Sponsored Product Launch", "MagCharge Desk Mat awareness & clicks",
     "negotiation", "negotiating", "not_started", "not_invoiced",
     JSON.stringify(["Instagram Reel", "Instagram Story Set", "Whitelisting / Partnership Ads (30d)"]),
-    22000, 46000, 33000, null, "30 days partnership ad whitelisting", null, "Week of Jan 15",
+    22000, 46000, 33000, null, "30 days partnership ad whitelisting", null, isoDateOffset(18),
     "50% advance on signing, 50% within 15 days of going live.", JSON.stringify([]),
     1, minutesAgo(10),
     "We can stretch our budget to ₹22,000 total if we include 30-day ad whitelisting.",
     "simulator", minutesAgo(140), minutesAgo(8),
   ]);
-  await client.run(insertMsgSql, ["msg_t1_1", t1, "brand", "Hi Ananya! Love your desk setup videos. We are launching our Lumina MagCharge Desk Mat next month and would love to partner on 1 Reel + Stories.", "received", null, null, null, "simulator", null, minutesAgo(140)]);
-  await client.run(insertMsgSql, ["msg_t1_2", t1, "ai_auto", "Hi Elena! Thank you for reaching out — the MagCharge Desk Mat looks great. Could you share your target launch timeline, whether you need paid ad or whitelisting rights, and the campaign budget allocated?", "sent", "Initial qualification reply sent automatically because no pricing or rights commitments were made.", null, 0.95, "simulator", "sim_auto_102", minutesAgo(138)]);
-  await client.run(insertMsgSql, ["msg_t1_3", t1, "brand", "Launch is week of Jan 15. We can stretch our budget to ₹22,000 total if we include 30-day ad whitelisting. Let us know if that works! (elena@luminadesk.in)", "received", null, null, null, "simulator", null, minutesAgo(10)]);
-  await client.run(insertMsgSql, ["msg_t1_4", t1, "ai_approved", m1Draft, "pending_approval", "Offer (₹22,000) is below your minimum (₹33,000) and includes 30-day paid whitelisting. Target package is ₹46,000. Recommending a ₹39,500 counter or a ₹28,000 organic-only option.", "Offer is below private minimum and includes paid whitelisting rights.", 0.93, "simulator", null, minutesAgo(8)]);
-  await client.run(insertApprovalSql, ["apr_t1_1", crypto.randomBytes(12).toString("hex"), t1, "msg_t1_4", crypto.createHash("sha256").update(m1Draft).digest("hex"), new Date(Date.now() + 72 * 3_600_000).toISOString(), minutesAgo(8)]);
-  await client.run(insertActivitySql, ["act_t1_1", t1, "brand", "Inbound collaboration inquiry received", minutesAgo(140)]);
-  await client.run(insertActivitySql, ["act_t1_2", t1, "assistant", "Sent automatic qualification questions", minutesAgo(138)]);
-  await client.run(insertActivitySql, ["act_t1_3", t1, "brand", "Brand proposed ₹22,000 including 30-day whitelisting", minutesAgo(10)]);
-  await client.run(insertActivitySql, ["act_t1_4", t1, "assistant", "Prepared counter-offer draft awaiting creator approval", minutesAgo(8)]);
+  await tx.run(insertMsgSql, [p("msg_t1_1"), t1, "brand", "Hi Ananya! Love your desk setup videos. We are launching our Lumina MagCharge Desk Mat next month and would love to partner on 1 Reel + Stories.", "received", null, null, null, "simulator", null, minutesAgo(140)]);
+  await tx.run(insertMsgSql, [p("msg_t1_2"), t1, "ai_auto", "Hi Elena! Thank you for reaching out — the MagCharge Desk Mat looks great. Could you share your target launch timeline, whether you need paid ad or whitelisting rights, and the campaign budget allocated?", "sent", "Initial qualification reply sent automatically because no pricing or rights commitments were made.", null, 0.95, "simulator", p("sim_auto_102"), minutesAgo(138)]);
+  await tx.run(insertMsgSql, [p("msg_t1_3"), t1, "brand", "Launch is coming up soon. We can stretch our budget to ₹22,000 total if we include 30-day ad whitelisting. Let us know if that works! (elena@luminadesk.in)", "received", null, null, null, "simulator", null, minutesAgo(10)]);
+  await tx.run(insertMsgSql, [p("msg_t1_4"), t1, "ai_approved", m1Draft, "pending_approval", "Offer (₹22,000) is below your minimum (₹33,000) and includes 30-day paid whitelisting. Target package is ₹46,000. Recommending a ₹39,500 counter or a ₹28,000 organic-only option.", "Offer is below private minimum and includes paid whitelisting rights.", 0.93, "simulator", null, minutesAgo(8)]);
+  await tx.run(insertApprovalSql, [
+    p("apr_t1_1"),
+    crypto.randomBytes(12).toString("hex"),
+    creatorId,
+    t1,
+    p("msg_t1_4"),
+    crypto.createHash("sha256").update(m1Draft).digest("hex"),
+    22000,
+    46000,
+    JSON.stringify({
+      deliverables: ["Instagram Reel", "Instagram Story Set", "Whitelisting / Partnership Ads (30d)"],
+      usageRightsRequested: "30 days partnership ad whitelisting",
+      paymentTerms: "50% advance on signing, 50% within 15 days of going live.",
+    }),
+    new Date(Date.now() + 72 * 3_600_000).toISOString(),
+    minutesAgo(8),
+    minutesAgo(8),
+  ]);
+  await tx.run(insertActivitySql, [p("act_t1_1"), t1, "brand", "Inbound collaboration inquiry received", minutesAgo(140)]);
+  await tx.run(insertActivitySql, [p("act_t1_2"), t1, "assistant", "Sent automatic qualification questions", minutesAgo(138)]);
+  await tx.run(insertActivitySql, [p("act_t1_3"), t1, "brand", "Brand proposed ₹22,000 including 30-day whitelisting", minutesAgo(10)]);
+  await tx.run(insertActivitySql, [p("act_t1_4"), t1, "assistant", "Prepared counter-offer draft awaiting creator approval", minutesAgo(8)]);
 
-  const t2 = "thr_aeropulse";
-  await client.run(insertThreadSql, [
-    t2, "brd_aeropulse", "ig_brand_aeropulse_02", "@aeropulse.audio", "Marcus Nair", "AeroPulse Audio",
+  const t2 = p("thr_aeropulse");
+  await tx.run(insertThreadSql, [
+    t2, creatorId, p("brd_aeropulse"), p("ig_brand_aeropulse_02"), "@aeropulse.audio", "Marcus Nair", "AeroPulse Audio",
     null, "Paid Reel Collaboration", "Studio ANC earbuds launch", "brand_deal", "qualifying",
     "not_started", "not_invoiced", JSON.stringify(["Instagram Reel"]),
     null, null, null, null, null, null, null, null,
@@ -926,16 +1008,16 @@ async function seedSampleWorkspace(client: DbClient): Promise<void> {
     "Hey! Are you open to a paid Reel collaboration for our new Studio ANC earbuds?",
     "simulator", minutesAgo(45), minutesAgo(43),
   ]);
-  await client.run(insertMsgSql, ["msg_t2_1", t2, "brand", "Hey Ananya! Are you open to a paid Reel collaboration for our new Studio ANC earbuds?", "received", null, null, null, "simulator", null, minutesAgo(45)]);
-  await client.run(insertMsgSql, ["msg_t2_2", t2, "ai_auto", "Hi Marcus! Yes, I am open to paid collaborations that fit my tech and productivity audience. Could you share your target posting window, whether you will need paid usage or exclusivity rights, and your budget range?", "sent", "Auto-qualified inbound paid Reel inquiry without quoting rates.", null, 0.96, "simulator", "sim_auto_202", minutesAgo(43)]);
-  await client.run(insertActivitySql, ["act_t2_1", t2, "brand", "Inbound paid Reel inquiry received", minutesAgo(45)]);
-  await client.run(insertActivitySql, ["act_t2_2", t2, "assistant", "Requested budget, timeline, and usage requirements", minutesAgo(43)]);
+  await tx.run(insertMsgSql, [p("msg_t2_1"), t2, "brand", "Hey Ananya! Are you open to a paid Reel collaboration for our new Studio ANC earbuds?", "received", null, null, null, "simulator", null, minutesAgo(45)]);
+  await tx.run(insertMsgSql, [p("msg_t2_2"), t2, "ai_auto", "Hi Marcus! Yes, I am open to paid collaborations that fit my tech and productivity audience. Could you share your target posting window, whether you will need paid usage or exclusivity rights, and your budget range?", "sent", "Auto-qualified inbound paid Reel inquiry without quoting rates.", null, 0.96, "simulator", p("sim_auto_202"), minutesAgo(43)]);
+  await tx.run(insertActivitySql, [p("act_t2_1"), t2, "brand", "Inbound paid Reel inquiry received", minutesAgo(45)]);
+  await tx.run(insertActivitySql, [p("act_t2_2"), t2, "assistant", "Requested budget, timeline, and usage requirements", minutesAgo(43)]);
 
-  const t3 = "thr_velvet_brew";
+  const t3 = p("thr_velvet_brew");
   const m3Draft =
-    "Thank you so much for reaching out! Your ceremonial matcha kit looks lovely. Right now I only take on gifted-only collaborations for products valued above ₹10,000, so for a dedicated Reel + Story Set it would be a paid partnership starting around ₹34,000. Let me know if your team has Q1 creator budget available.";
-  await client.run(insertThreadSql, [
-    t3, "brd_velvet", "ig_brand_velvet_03", "@velvetbrew.matcha", "Riya (Velvet Brew)", "Velvet Brew Matcha",
+    "Thank you so much for reaching out! Your ceremonial matcha kit looks lovely. I keep gifted collaborations very selective, so for a dedicated Reel + Story Set it would be a paid partnership starting around ₹34,000. Let me know if your team has creator budget available.";
+  await tx.run(insertThreadSql, [
+    t3, creatorId, p("brd_velvet"), p("ig_brand_velvet_03"), "@velvetbrew.matcha", "Riya (Velvet Brew)", "Velvet Brew Matcha",
     null, "Gifted / Barter Inquiry", null, "collab_gifted", "quoted", "not_started", "not_invoiced",
     JSON.stringify(["Instagram Reel", "Instagram Story Set"]), 0, 34000, 24500, null,
     null, null, null, null, JSON.stringify(["Paid budget confirmation"]),
@@ -943,14 +1025,31 @@ async function seedSampleWorkspace(client: DbClient): Promise<void> {
     "We would love to gift you our ₹2,800 matcha starter kit in exchange for 1 Reel + 3 Stories!",
     "simulator", minutesAgo(240), minutesAgo(238),
   ]);
-  await client.run(insertMsgSql, ["msg_t3_1", t3, "brand", "Hey! We would love to gift you our ₹2,800 matcha starter kit in exchange for 1 Reel + 3 Stories!", "received", null, null, null, "simulator", null, minutesAgo(240)]);
-  await client.run(insertMsgSql, ["msg_t3_2", t3, "ai_approved", m3Draft, "pending_approval", "Barter offer is below your ₹10,000 gifted threshold. Prepared polite paid-partnership counter at ₹34,000.", "Gifted/barter inquiry requires creator approval before pitching rates.", 0.92, "simulator", null, minutesAgo(238)]);
-  await client.run(insertApprovalSql, ["apr_t3_1", crypto.randomBytes(12).toString("hex"), t3, "msg_t3_2", crypto.createHash("sha256").update(m3Draft).digest("hex"), new Date(Date.now() + 72 * 3_600_000).toISOString(), minutesAgo(238)]);
+  await tx.run(insertMsgSql, [p("msg_t3_1"), t3, "brand", "Hey! We would love to gift you our ₹2,800 matcha starter kit in exchange for 1 Reel + 3 Stories!", "received", null, null, null, "simulator", null, minutesAgo(240)]);
+  await tx.run(insertMsgSql, [p("msg_t3_2"), t3, "ai_approved", m3Draft, "pending_approval", "Barter offer is below your private gifted threshold (kept confidential from brand reply). Prepared polite paid-partnership counter at ₹34,000.", "Gifted/barter inquiry requires creator approval before pitching rates.", 0.92, "simulator", null, minutesAgo(238)]);
+  await tx.run(insertApprovalSql, [
+    p("apr_t3_1"),
+    crypto.randomBytes(12).toString("hex"),
+    creatorId,
+    t3,
+    p("msg_t3_2"),
+    crypto.createHash("sha256").update(m3Draft).digest("hex"),
+    0,
+    34000,
+    JSON.stringify({
+      deliverables: ["Instagram Reel", "Instagram Story Set"],
+      usageRightsRequested: null,
+      paymentTerms: null,
+    }),
+    new Date(Date.now() + 72 * 3_600_000).toISOString(),
+    minutesAgo(238),
+    minutesAgo(238),
+  ]);
 
-  const t4 = "thr_nordic_key";
-  await client.run(insertThreadSql, [
-    t4, "brd_nordic", "ig_brand_nordic_04", "@nordickey.tech", "Soren Mehta", "NordicKey",
-    "partnerships@nordickey.io", "Sponsored Launch Integration", "Q4 Mechanical Keyboard Launch",
+  const t4 = p("thr_nordic_key");
+  await tx.run(insertThreadSql, [
+    t4, creatorId, p("brd_nordic"), p("ig_brand_nordic_04"), "@nordickey.tech", "Soren Mehta", "NordicKey",
+    "partnerships@nordickey.io", "Sponsored Launch Integration", "Mechanical Keyboard Launch",
     "negotiation", "agreed", "in_progress", "partially_paid",
     JSON.stringify(["Instagram Reel", "Instagram Story Set", "Category Exclusivity (30d)"]),
     38000, 44000, 31500, 38000, "Organic only", "30-day mechanical keyboard exclusivity",
@@ -959,33 +1058,33 @@ async function seedSampleWorkspace(client: DbClient): Promise<void> {
     "Deal confirmed! 50% deposit paid and sample delivered.",
     "simulator", minutesAgo(1440), minutesAgo(600),
   ]);
-  await client.run(insertMsgSql, ["msg_t4_1", t4, "brand", "We are aligned on ₹38,000 for 1 Reel + Story set with organic-only rights and 30-day keyboard exclusivity. Sending the agreement and 50% deposit today!", "received", null, null, null, "simulator", null, minutesAgo(620)]);
-  await client.run(insertMsgSql, ["msg_t4_2", t4, "ai_approved", "Great, Soren! Confirmed at ₹38,000 for the Reel + Story Set with organic-only rights and 30-day keyboard exclusivity. Please send the agreement to my email and I will review right away.", "sent", "Creator approved final confirmation message.", null, 0.98, "simulator", "sim_app_402", minutesAgo(600)]);
-  await client.run(insertActivitySql, ["act_t4_1", t4, "creator", "Creator confirmed collaboration agreement at ₹38,000", minutesAgo(600)]);
+  await tx.run(insertMsgSql, [p("msg_t4_1"), t4, "brand", "We are aligned on ₹38,000 for 1 Reel + Story set with organic-only rights and 30-day keyboard exclusivity. Sending the agreement and 50% deposit today!", "received", null, null, null, "simulator", null, minutesAgo(620)]);
+  await tx.run(insertMsgSql, [p("msg_t4_2"), t4, "ai_approved", "Great, Soren! Confirmed at ₹38,000 for the Reel + Story Set with organic-only rights and 30-day keyboard exclusivity. Please send the agreement to my email and I will review right away.", "sent", "Creator approved final confirmation message.", null, 0.98, "simulator", p("sim_app_402"), minutesAgo(600)]);
+  await tx.run(insertActivitySql, [p("act_t4_1"), t4, "creator", "Creator confirmed collaboration agreement at ₹38,000", minutesAgo(600)]);
 
   const insertPaymentSql = `
     INSERT INTO payments (
       id, creator_id, thread_id, brand_name, kind, amount, currency, invoice_reference,
       due_date, paid_at, status, verification_source, notes, created_at, updated_at
-    ) VALUES (?, 1, ?, ?, ?, ?, 'INR', ?, ?, ?, ?, 'creator_marked', ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, 'INR', ?, ?, ?, ?, 'creator_marked', ?, ?, ?)
     ON CONFLICT (id) DO NOTHING`;
-  await client.run(insertPaymentSql, ["pay_nk_1", t4, "NordicKey", "deposit", 19000, "INV-2026-014A", isoDateOffset(-2), isoDateOffset(-2), "paid", "50% signing advance received via bank transfer", now, now]);
-  await client.run(insertPaymentSql, ["pay_nk_2", t4, "NordicKey", "final", 19000, "INV-2026-014B", isoDateOffset(14), null, "pending", "Remaining 50% due within 15 days of post going live", now, now]);
+  await tx.run(insertPaymentSql, [p("pay_nk_1"), creatorId, t4, "NordicKey", "deposit", 19000, p("INV-2026-014A"), isoDateOffset(-2), isoDateOffset(-2), "paid", "50% signing advance received via bank transfer", now, now]);
+  await tx.run(insertPaymentSql, [p("pay_nk_2"), creatorId, t4, "NordicKey", "final", 19000, p("INV-2026-014B"), isoDateOffset(14), null, "pending", "Remaining 50% due within 15 days of post going live", now, now]);
 
   const sampleTasks: Array<[string, string, string, string, DealTaskCategory, string | null, number, number, string | null]> = [
-    ["tsk_nk_1", t4, "NordicKey", "Contract confirmed and signed", "contract", isoDateOffset(-3), 1, 1, "Signed agreement stored"],
-    ["tsk_nk_2", t4, "NordicKey", "50% advance deposit received", "payment", isoDateOffset(-2), 1, 1, "₹19,000 confirmed"],
-    ["tsk_nk_3", t4, "NordicKey", "Product sample & creative brief received", "brief", isoDateOffset(-1), 0, 1, "Mechanical keyboard sample delivered"],
-    ["tsk_nk_4", t4, "NordicKey", "Submit draft Reel & Story frames for brand review", "draft_due", isoDateOffset(2), 1, 0, "Send preview link to partnerships@nordickey.io"],
-    ["tsk_nk_5", t4, "NordicKey", "Go-Live: Publish Instagram Reel & Story Set", "post_live", isoDateOffset(7), 1, 0, "Organic rights only; include tracked link sticker"],
-    ["tsk_nk_6", t4, "NordicKey", "Confirm final 50% balance payment", "payment", isoDateOffset(14), 1, 0, "INV-2026-014B"],
-    ["tsk_nk_7", t4, "NordicKey", "30-day mechanical keyboard exclusivity ends", "rights_end", isoDateOffset(37), 1, 0, "Eligible for competing keyboard sponsors afterward"],
+    [p("tsk_nk_1"), t4, "NordicKey", "Contract confirmed and signed", "contract", isoDateOffset(-3), 1, 1, "Signed agreement stored"],
+    [p("tsk_nk_2"), t4, "NordicKey", "50% advance deposit received", "payment", isoDateOffset(-2), 1, 1, "₹19,000 confirmed"],
+    [p("tsk_nk_3"), t4, "NordicKey", "Product sample & creative brief received", "brief", isoDateOffset(-1), 0, 1, "Mechanical keyboard sample delivered"],
+    [p("tsk_nk_4"), t4, "NordicKey", "Submit draft Reel & Story frames for brand review", "draft_due", isoDateOffset(2), 1, 0, "Send preview link to partnerships@nordickey.io"],
+    [p("tsk_nk_5"), t4, "NordicKey", "Go-Live: Publish Instagram Reel & Story Set", "post_live", isoDateOffset(7), 1, 0, "Organic rights only; include tracked link sticker"],
+    [p("tsk_nk_6"), t4, "NordicKey", "Confirm final 50% balance payment", "payment", isoDateOffset(14), 1, 0, "INV-2026-014B"],
+    [p("tsk_nk_7"), t4, "NordicKey", "30-day mechanical keyboard exclusivity ends", "rights_end", isoDateOffset(37), 1, 0, "Eligible for competing keyboard sponsors afterward"],
   ];
   for (const t of sampleTasks) {
-    await client.run(
+    await tx.run(
       `INSERT INTO deal_tasks (id, creator_id, thread_id, brand_name, title, category, due_date, is_contractual, completed, notes, created_at, updated_at)
-       VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-      [t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], now, now]
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+      [t[0], creatorId, t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], now, now]
     );
   }
 }
@@ -1045,6 +1144,7 @@ function mapProfile(row: Record<string, unknown>): CreatorProfile {
     acceptGiftedCollabs: Boolean(row.accept_gifted_collabs),
     barterMinValue: Number(row.barter_min_value),
     sharePricingInTelegram: Boolean(row.share_pricing_in_telegram ?? 1),
+    telegramChatId: row.telegram_chat_id ? String(row.telegram_chat_id) : null,
     digestEnabled: Boolean(row.digest_enabled ?? 1),
     quietHoursStart: String(row.quiet_hours_start || "22:00"),
     quietHoursEnd: String(row.quiet_hours_end || "08:00"),
@@ -1056,6 +1156,7 @@ function mapProfile(row: Record<string, unknown>): CreatorProfile {
       unavailableDates: Array.isArray(parsedAvail.unavailableDates) ? parsedAvail.unavailableDates : DEFAULT_AVAILABILITY.unavailableDates,
     },
     rateCardVersion: Number(row.rate_card_version || 1),
+    isDemoAccount: Boolean(row.is_demo_account ?? 0),
     updatedAt: String(row.updated_at),
   };
 }
@@ -1109,6 +1210,7 @@ function mapThread(row: Record<string, unknown>): Thread {
     paymentTerms: row.payment_terms ? String(row.payment_terms) : null,
     missingRequirements: safeParseJson<string[]>(row.missing_requirements_json, []),
     suitability: safeParseJson<SuitabilityAssessment | null>(row.suitability_json, null),
+    pricingSnapshot: safeParseJson<PricingBreakdown | null>(row.pricing_snapshot_json, null),
     dealRevision: Number(row.deal_revision || 1),
     requiresApproval: Boolean(row.requires_approval),
     aiPaused: Boolean(row.ai_paused),
@@ -1138,7 +1240,19 @@ function mapMessage(row: Record<string, unknown>): Message {
   };
 }
 
+function normalizeApprovalStatus(raw: unknown): ApprovalStatus {
+  const s = String(raw || "pending_approval");
+  if (s === "pending") return "pending_approval";
+  if (s === "invalidated") return "superseded";
+  return s as ApprovalStatus;
+}
+
 function mapApproval(row: Record<string, unknown>): ApprovalRecord {
+  const terms = safeParseJson<{
+    deliverables?: string[];
+    usageRightsRequested?: string | null;
+    paymentTerms?: string | null;
+  }>(row.commercial_terms_json, {});
   return {
     id: String(row.id),
     token: String(row.token),
@@ -1147,11 +1261,30 @@ function mapApproval(row: Record<string, unknown>): ApprovalRecord {
     messageId: String(row.message_id),
     messageHash: String(row.message_hash),
     dealRevision: Number(row.deal_revision),
+    brandOfferVersion: Number(row.brand_offer_version ?? row.deal_revision ?? 1),
     rateCardVersion: Number(row.rate_card_version),
-    status: String(row.status) as ApprovalRecord["status"],
+    proposedBudget:
+      row.proposed_budget !== null && row.proposed_budget !== undefined
+        ? Number(row.proposed_budget)
+        : null,
+    quotedTotal:
+      row.quoted_total !== null && row.quoted_total !== undefined
+        ? Number(row.quoted_total)
+        : null,
+    deliverables: Array.isArray(terms.deliverables) ? terms.deliverables : undefined,
+    usageRightsRequested: terms.usageRightsRequested ?? null,
+    paymentTerms: terms.paymentTerms ?? null,
+    pricingSnapshot: safeParseJson<PricingBreakdown | null>(
+      row.pricing_snapshot_json,
+      null
+    ),
+    status: normalizeApprovalStatus(row.status),
     expiresAt: String(row.expires_at),
+    approvedAt: row.approved_at ? String(row.approved_at) : null,
+    approvedBy: row.approved_by ? String(row.approved_by) : null,
     consumedAt: row.consumed_at ? String(row.consumed_at) : null,
     createdAt: String(row.created_at),
+    updatedAt: row.updated_at ? String(row.updated_at) : String(row.created_at),
   };
 }
 
@@ -1380,6 +1513,7 @@ export async function getCreatorAccount(creatorId = 1): Promise<{
   email: string;
   passwordHash: string;
   sessionVersion: number;
+  isDemoAccount?: boolean;
 }> {
   const db = await getReadyClient();
   const row = (await db.get("SELECT * FROM creator_accounts WHERE id = ?", [
@@ -1390,7 +1524,108 @@ export async function getCreatorAccount(creatorId = 1): Promise<{
     email: String(row.email),
     passwordHash: String(row.password_hash),
     sessionVersion: Number(row.session_version || 1),
+    isDemoAccount: Boolean(row.is_demo_account ?? 0),
   };
+}
+
+export async function getCreatorProfileByHandle(
+  handle: string
+): Promise<CreatorProfile | null> {
+  const db = await getReadyClient();
+  const normalized = handle.trim().startsWith("@")
+    ? handle.trim().toLowerCase()
+    : `@${handle.trim().toLowerCase()}`;
+  const row = await db.get(
+    "SELECT * FROM creator_profile WHERE LOWER(handle) = ? AND is_demo_account = 0 LIMIT 1",
+    [normalized]
+  );
+  return row ? mapProfile(row) : null;
+}
+
+export async function createIsolatedDemoWorkspace(): Promise<{
+  account: {
+    id: number;
+    email: string;
+    passwordHash: string;
+    sessionVersion: number;
+    isDemoAccount: boolean;
+  };
+  profile: CreatorProfile;
+}> {
+  const db = await getReadyClient();
+  const now = new Date().toISOString();
+  const randomPassword = hashPassword(crypto.randomBytes(16).toString("hex"));
+
+  const demoId = await db.transaction(async (tx) => {
+    const maxRow = await tx.get(
+      "SELECT COALESCE(MAX(id), 1) as max_id FROM creator_accounts"
+    );
+    const nextId = Number(maxRow?.max_id ?? 1) + 1;
+    const demoEmail = `demo.${nextId}.${crypto.randomBytes(3).toString("hex")}@sandbox.creatorkit.local`;
+
+    await tx.run(
+      `INSERT INTO creator_accounts (id, email, password_hash, session_version, is_demo_account, created_at, updated_at)
+       VALUES (?, ?, ?, 1, 1, ?, ?)`,
+      [nextId, demoEmail, randomPassword, now, now]
+    );
+
+    await tx.run(
+      `INSERT INTO creator_profile (
+        id, handle, display_name, email, niche, followers, avg_reel_views, engagement_rate,
+        currency, timezone, preferred_language, formality, greeting_style, voice_tone,
+        negotiation_style, payment_terms, preferred_categories, disallowed_categories,
+        custom_prompt, onboarding_completed, auto_reply_initial_qualification,
+        auto_reply_non_deals, accept_gifted_collabs, barter_min_value,
+        share_pricing_in_telegram, rate_card_version, is_demo_account, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 148000, 54000, 4.8, 'INR', 'Asia/Kolkata', 'English', 'balanced', ?, ?, ?, ?, ?, ?, ?, 1, 1, 0, 0, 10000, 0, 1, 1, ?)`,
+      [
+        nextId,
+        "@ananya.demo",
+        "Ananya Rao (Demo)",
+        demoEmail,
+        "Tech, Productivity & Everyday Lifestyle",
+        "Warm, respectful, and direct",
+        "Warm, concise, confident creator voice. Friendly and professional.",
+        "Anchor to target rate first, explain audience value, offer scope adjustments before discounting.",
+        "50% advance on signing, 50% within 15 days of going live.",
+        JSON.stringify(["Consumer Tech", "Workspace", "Skincare", "Productivity SaaS"]),
+        JSON.stringify(["Crypto / Gambling", "Unverified Supplements", "Real-money Gaming"]),
+        "Keep replies concise for Instagram DMs (2-4 sentences). Always clarify usage rights and timeline before committing.",
+        now,
+      ]
+    );
+
+    await seedStarterRateCardForCreator(tx, nextId, "INR");
+    await seedSampleWorkspace(tx, nextId, `demo_${nextId}_`);
+    return nextId;
+  });
+
+  const acct = await getCreatorAccount(demoId);
+  return {
+    account: { ...acct, isDemoAccount: true },
+    profile: await getCreatorProfile(demoId),
+  };
+}
+
+export async function resetDemoWorkspace(creatorId: number): Promise<void> {
+  const db = await getReadyClient();
+  const profile = await getCreatorProfile(creatorId);
+  if (!profile.isDemoAccount) {
+    throw new Error("Only isolated demonstration workspaces can be reset.");
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.run("DELETE FROM deal_tasks WHERE creator_id = ?", [creatorId]);
+    await tx.run("DELETE FROM payments WHERE creator_id = ?", [creatorId]);
+    await tx.run("DELETE FROM outbound_deliveries WHERE creator_id = ?", [creatorId]);
+    await tx.run("DELETE FROM approvals WHERE creator_id = ?", [creatorId]);
+    await tx.run("DELETE FROM notifications WHERE creator_id = ?", [creatorId]);
+    await tx.run("DELETE FROM background_jobs WHERE creator_id = ?", [creatorId]);
+    await tx.run("DELETE FROM audit_logs WHERE creator_id = ?", [creatorId]);
+    await tx.run("DELETE FROM threads WHERE creator_id = ?", [creatorId]);
+    await tx.run("DELETE FROM brands WHERE creator_id = ?", [creatorId]);
+    await seedSampleWorkspace(tx, creatorId, `demo_${creatorId}_${Date.now().toString(36)}_`);
+  });
 }
 
 export async function getCreatorSessionVersion(creatorId = 1): Promise<number | null> {
@@ -1457,7 +1692,7 @@ export async function updateCreatorProfile(
       preferred_categories = ?, disallowed_categories = ?, custom_prompt = ?,
       automation_mode = ?, global_ai_paused = ?, onboarding_completed = ?,
       auto_reply_initial_qualification = ?, auto_reply_non_deals = ?, accept_gifted_collabs = ?,
-      barter_min_value = ?, share_pricing_in_telegram = ?, digest_enabled = ?,
+      barter_min_value = ?, share_pricing_in_telegram = ?, telegram_chat_id = ?, digest_enabled = ?,
       quiet_hours_start = ?, quiet_hours_end = ?, quiet_hours_enabled = ?,
       availability_json = ?, rate_card_version = ?, updated_at = ?
     WHERE id = ?`,
@@ -1488,6 +1723,7 @@ export async function updateCreatorProfile(
       next.acceptGiftedCollabs ? 1 : 0,
       next.barterMinValue,
       next.sharePricingInTelegram ? 1 : 0,
+      next.telegramChatId?.trim() || null,
       next.digestEnabled ? 1 : 0,
       next.quietHoursStart,
       next.quietHoursEnd,
@@ -1603,7 +1839,21 @@ export async function listThreads(creatorId = 1): Promise<Thread[]> {
     "SELECT * FROM threads WHERE creator_id = ? ORDER BY archived ASC, requires_approval DESC, updated_at DESC",
     [creatorId]
   );
-  return rows.map(mapThread);
+  const approvalRows = await db.all(
+    "SELECT * FROM approvals WHERE creator_id = ? ORDER BY created_at DESC",
+    [creatorId]
+  );
+  const latestByThread = new Map<string, ApprovalRecord>();
+  for (const r of approvalRows) {
+    const tid = String(r.thread_id);
+    if (!latestByThread.has(tid)) {
+      latestByThread.set(tid, mapApproval(r));
+    }
+  }
+  return rows.map((row) => ({
+    ...mapThread(row),
+    latestApproval: latestByThread.get(String(row.id)) ?? null,
+  }));
 }
 
 export async function getThread(threadId: string, creatorId?: number): Promise<Thread | null> {
@@ -1630,12 +1880,101 @@ export async function findThreadByIgSenderId(
   return row ? mapThread(row) : null;
 }
 
+export async function appendAuditLog(input: {
+  creatorId: number;
+  threadId?: string | null;
+  entityType: CommercialAuditLog["entityType"];
+  entityId: string;
+  action: string;
+  actor: string;
+  details?: Record<string, unknown>;
+}): Promise<void> {
+  const db = await getReadyClient();
+  await db.run(
+    `INSERT INTO audit_logs (id, creator_id, thread_id, entity_type, entity_id, action, actor, details_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      `aud_${crypto.randomUUID().slice(0, 10)}`,
+      input.creatorId,
+      input.threadId ?? null,
+      input.entityType,
+      input.entityId,
+      input.action,
+      input.actor,
+      JSON.stringify(input.details ?? {}),
+      new Date().toISOString(),
+    ]
+  );
+}
+
+export async function listAuditLogsForCreator(
+  creatorId: number,
+  threadId?: string,
+  limit = 60
+): Promise<CommercialAuditLog[]> {
+  const db = await getReadyClient();
+  const rows = threadId
+    ? await db.all(
+        "SELECT * FROM audit_logs WHERE creator_id = ? AND thread_id = ? ORDER BY created_at DESC LIMIT ?",
+        [creatorId, threadId, limit]
+      )
+    : await db.all(
+        "SELECT * FROM audit_logs WHERE creator_id = ? ORDER BY created_at DESC LIMIT ?",
+        [creatorId, limit]
+      );
+  return rows.map((r) => ({
+    id: String(r.id),
+    creatorId: Number(r.creator_id),
+    threadId: r.thread_id ? String(r.thread_id) : null,
+    entityType: String(r.entity_type) as CommercialAuditLog["entityType"],
+    entityId: String(r.entity_id),
+    action: String(r.action),
+    actor: String(r.actor),
+    details: safeParseJson<Record<string, unknown>>(r.details_json, {}),
+    createdAt: String(r.created_at),
+  }));
+}
+
+async function expireOverdueApprovals(
+  db: DbClient,
+  filter?: { threadId?: string; creatorId?: number }
+): Promise<void> {
+  const now = new Date().toISOString();
+  if (filter?.threadId) {
+    await db.run(
+      `UPDATE approvals SET status = 'expired', updated_at = ?
+       WHERE thread_id = ? AND status IN ('pending_approval', 'pending', 'approved') AND expires_at <= ?`,
+      [now, filter.threadId, now]
+    );
+  } else if (filter?.creatorId !== undefined) {
+    await db.run(
+      `UPDATE approvals SET status = 'expired', updated_at = ?
+       WHERE creator_id = ? AND status IN ('pending_approval', 'pending', 'approved') AND expires_at <= ?`,
+      [now, filter.creatorId, now]
+    );
+  }
+}
+
 export async function getActiveApprovalForThread(
   threadId: string
 ): Promise<ApprovalRecord | null> {
   const db = await getReadyClient();
+  await expireOverdueApprovals(db, { threadId });
+  const now = new Date().toISOString();
   const row = await db.get(
-    "SELECT * FROM approvals WHERE thread_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1",
+    "SELECT * FROM approvals WHERE thread_id = ? AND status = 'pending_approval' AND expires_at > ? ORDER BY created_at DESC LIMIT 1",
+    [threadId, now]
+  );
+  return row ? mapApproval(row) : null;
+}
+
+export async function getLatestApprovalForThread(
+  threadId: string
+): Promise<ApprovalRecord | null> {
+  const db = await getReadyClient();
+  await expireOverdueApprovals(db, { threadId });
+  const row = await db.get(
+    "SELECT * FROM approvals WHERE thread_id = ? ORDER BY created_at DESC LIMIT 1",
     [threadId]
   );
   return row ? mapApproval(row) : null;
@@ -1644,7 +1983,10 @@ export async function getActiveApprovalForThread(
 export async function getApprovalByToken(token: string): Promise<ApprovalRecord | null> {
   const db = await getReadyClient();
   const row = await db.get("SELECT * FROM approvals WHERE token = ? LIMIT 1", [token]);
-  return row ? mapApproval(row) : null;
+  if (!row) return null;
+  await expireOverdueApprovals(db, { threadId: String(row.thread_id) });
+  const refreshed = await db.get("SELECT * FROM approvals WHERE token = ? LIMIT 1", [token]);
+  return refreshed ? mapApproval(refreshed) : null;
 }
 
 export async function createApprovalRecord(input: {
@@ -1654,20 +1996,35 @@ export async function createApprovalRecord(input: {
   messageBody: string;
   dealRevision: number;
   rateCardVersion: number;
+  proposedBudget?: number | null;
+  quotedTotal?: number | null;
+  deliverables?: string[];
+  usageRightsRequested?: string | null;
+  paymentTerms?: string | null;
+  pricingSnapshot?: PricingBreakdown | null;
+  expiresInHours?: number;
 }): Promise<ApprovalRecord> {
   const db = await getReadyClient();
-  await invalidatePendingApprovals(input.threadId);
+  await invalidatePendingApprovals(input.threadId, "superseded");
   const id = `apr_${crypto.randomUUID().slice(0, 10)}`;
   const token = crypto.randomBytes(12).toString("hex");
   const messageHash = crypto.createHash("sha256").update(input.messageBody).digest("hex");
   const now = new Date().toISOString();
-  const expiresAt = new Date(Date.now() + 72 * 3_600_000).toISOString();
+  const ttlHours = input.expiresInHours ?? 72;
+  const expiresAt = new Date(Date.now() + ttlHours * 3_600_000).toISOString();
+  const termsJson = JSON.stringify({
+    deliverables: input.deliverables ?? [],
+    usageRightsRequested: input.usageRightsRequested ?? null,
+    paymentTerms: input.paymentTerms ?? null,
+  });
 
   await db.run(
     `INSERT INTO approvals (
       id, token, creator_id, thread_id, message_id, message_hash,
-      deal_revision, rate_card_version, status, expires_at, consumed_at, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, ?)`,
+      deal_revision, brand_offer_version, rate_card_version, proposed_budget,
+      quoted_total, commercial_terms_json, pricing_snapshot_json,
+      status, expires_at, approved_at, approved_by, consumed_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?, NULL, NULL, NULL, ?, ?)`,
     [
       id,
       token,
@@ -1676,11 +2033,34 @@ export async function createApprovalRecord(input: {
       input.messageId,
       messageHash,
       input.dealRevision,
+      input.dealRevision,
       input.rateCardVersion,
+      input.proposedBudget ?? null,
+      input.quotedTotal ?? null,
+      termsJson,
+      input.pricingSnapshot ? JSON.stringify(input.pricingSnapshot) : null,
       expiresAt,
+      now,
       now,
     ]
   );
+
+  await appendAuditLog({
+    creatorId: input.creatorId,
+    threadId: input.threadId,
+    entityType: "approval",
+    entityId: id,
+    action: "pending_approval_created",
+    actor: "assistant",
+    details: {
+      dealRevision: input.dealRevision,
+      rateCardVersion: input.rateCardVersion,
+      proposedBudget: input.proposedBudget ?? null,
+      quotedTotal: input.quotedTotal ?? null,
+      expiresAt,
+    },
+  });
+
   const row = (await db.get("SELECT * FROM approvals WHERE id = ?", [id])) as Record<string, unknown>;
   return mapApproval(row);
 }
@@ -1689,8 +2069,9 @@ export async function consumeApprovalRecord(approvalId: string): Promise<boolean
   const db = await getReadyClient();
   const now = new Date().toISOString();
   const result = await db.run(
-    `UPDATE approvals SET status = 'approved', consumed_at = ? WHERE id = ? AND status = 'pending' AND expires_at > ?`,
-    [now, approvalId, now]
+    `UPDATE approvals SET status = 'approved', approved_at = ?, consumed_at = ?, updated_at = ?
+     WHERE id = ? AND status IN ('pending_approval', 'pending') AND expires_at > ?`,
+    [now, now, now, approvalId, now]
   );
   return result.changes > 0;
 }
@@ -1704,6 +2085,7 @@ export async function claimApprovalAndCreateOutbox(input: {
   recipientId: string;
   body: string;
   idempotencyKey: string;
+  approvedBy?: string;
 }): Promise<{ claimed: boolean; reason?: string; delivery: OutboundDeliveryRecord | null }> {
   const db = await getReadyClient();
   const now = new Date().toISOString();
@@ -1730,20 +2112,84 @@ export async function claimApprovalAndCreateOutbox(input: {
       return { claimed: false, reason: "not_found", delivery: null };
     }
 
-    if (String(row.status) !== "pending") {
-      return { claimed: false, reason: `status_${String(row.status)}`, delivery: null };
+    const currentStatus = normalizeApprovalStatus(row.status);
+    if (currentStatus !== "pending_approval") {
+      return { claimed: false, reason: `status_${currentStatus}`, delivery: null };
     }
 
     if (String(row.expires_at) <= now) {
-      await tx.run("UPDATE approvals SET status = 'expired' WHERE id = ?", [
-        input.approvalId,
-      ]);
+      await tx.run(
+        "UPDATE approvals SET status = 'expired', updated_at = ? WHERE id = ?",
+        [now, input.approvalId]
+      );
       return { claimed: false, reason: "expired", delivery: null };
     }
 
+    // Revalidate thread revision, commercial terms, and rate-card version atomically inside transaction
+    const threadRow = await tx.get(
+      `SELECT deal_revision, proposed_budget, deliverables_json, usage_rights_requested, payment_terms FROM threads WHERE id = ? AND creator_id = ? LIMIT 1${lockSuffix}`,
+      [input.threadId, input.creatorId]
+    );
+    const profileRow = await tx.get(
+      `SELECT rate_card_version FROM creator_profile WHERE id = ? LIMIT 1`,
+      [input.creatorId]
+    );
+    if (
+      !threadRow ||
+      !profileRow ||
+      Number(row.deal_revision) !== Number(threadRow.deal_revision) ||
+      Number(row.rate_card_version) !== Number(profileRow.rate_card_version)
+    ) {
+      await tx.run(
+        "UPDATE approvals SET status = 'superseded', updated_at = ? WHERE id = ?",
+        [now, input.approvalId]
+      );
+      return { claimed: false, reason: "superseded", delivery: null };
+    }
+
+    const storedTerms = safeParseJson<{
+      deliverables?: string[];
+      usageRightsRequested?: string | null;
+      paymentTerms?: string | null;
+    }>(row.commercial_terms_json, {});
+    const liveDeliverables = safeParseJson<string[]>(threadRow.deliverables_json, []);
+    const storedProposed =
+      row.proposed_budget !== null && row.proposed_budget !== undefined
+        ? Number(row.proposed_budget)
+        : null;
+    const liveProposed =
+      threadRow.proposed_budget !== null && threadRow.proposed_budget !== undefined
+        ? Number(threadRow.proposed_budget)
+        : null;
+
+    if (
+      (storedProposed !== null || liveProposed !== null) &&
+      storedProposed !== liveProposed &&
+      row.proposed_budget !== undefined
+    ) {
+      await tx.run(
+        "UPDATE approvals SET status = 'superseded', updated_at = ? WHERE id = ?",
+        [now, input.approvalId]
+      );
+      return { claimed: false, reason: "terms_changed", delivery: null };
+    }
+    if (
+      storedTerms.deliverables &&
+      storedTerms.deliverables.length > 0 &&
+      JSON.stringify(storedTerms.deliverables) !== JSON.stringify(liveDeliverables)
+    ) {
+      await tx.run(
+        "UPDATE approvals SET status = 'superseded', updated_at = ? WHERE id = ?",
+        [now, input.approvalId]
+      );
+      return { claimed: false, reason: "deliverables_changed", delivery: null };
+    }
+
     const updated = await tx.run(
-      `UPDATE approvals SET status = 'approved', consumed_at = ? WHERE id = ? AND status = 'pending'`,
-      [now, input.approvalId]
+      `UPDATE approvals
+       SET status = 'sending', approved_at = ?, approved_by = ?, consumed_at = ?, updated_at = ?
+       WHERE id = ? AND status IN ('pending_approval', 'pending')`,
+      [now, input.approvedBy ?? `creator:${input.creatorId}`, now, now, input.approvalId]
     );
     if (updated.changes === 0) {
       return { claimed: false, reason: "concurrent_claim", delivery: null };
@@ -1779,11 +2225,26 @@ export async function claimApprovalAndCreateOutbox(input: {
   });
 }
 
-export async function invalidatePendingApprovals(threadId: string): Promise<void> {
+export async function finalizeApprovalStatus(
+  approvalId: string,
+  status: Extract<ApprovalStatus, "sent" | "failed" | "superseded" | "rejected">
+): Promise<void> {
   const db = await getReadyClient();
   await db.run(
-    `UPDATE approvals SET status = 'invalidated' WHERE thread_id = ? AND status = 'pending'`,
-    [threadId]
+    "UPDATE approvals SET status = ?, updated_at = ? WHERE id = ?",
+    [status, new Date().toISOString(), approvalId]
+  );
+}
+
+export async function invalidatePendingApprovals(
+  threadId: string,
+  nextStatus: "superseded" | "rejected" = "superseded"
+): Promise<void> {
+  const db = await getReadyClient();
+  await db.run(
+    `UPDATE approvals SET status = ?, updated_at = ?
+     WHERE thread_id = ? AND status IN ('draft', 'pending_approval', 'pending', 'approved')`,
+    [nextStatus, new Date().toISOString(), threadId]
   );
 }
 
@@ -1802,6 +2263,7 @@ export async function getThreadWithMessages(
     ...thread,
     messages: rows.map(mapMessage),
     activeApproval: await getActiveApprovalForThread(threadId),
+    latestApproval: await getLatestApprovalForThread(threadId),
     latestDelivery: await getLatestDeliveryForThread(threadId),
   };
 }
@@ -1886,6 +2348,7 @@ export async function updateThread(
     paymentTerms: string | null;
     missingRequirements: string[];
     suitability: SuitabilityAssessment | null;
+    pricingSnapshot: PricingBreakdown | null;
     dealRevision: number;
     requiresApproval: boolean;
     aiPaused: boolean;
@@ -1937,7 +2400,7 @@ export async function updateThread(
       usage_rights_requested = ?, usage_start_date = ?, usage_end_date = ?,
       exclusivity_requested = ?, exclusivity_category = ?, exclusivity_end_date = ?,
       timeline = ?, payment_terms = ?,
-      missing_requirements_json = ?, suitability_json = ?, deal_revision = ?, requires_approval = ?, ai_paused = ?,
+      missing_requirements_json = ?, suitability_json = ?, pricing_snapshot_json = ?, deal_revision = ?, requires_approval = ?, ai_paused = ?,
       archived = ?, is_demo = ?, last_brand_message_at = ?, last_message_preview = ?, updated_at = ?
     WHERE id = ?`,
     [
@@ -1966,6 +2429,7 @@ export async function updateThread(
       next.paymentTerms,
       JSON.stringify(next.missingRequirements),
       next.suitability ? JSON.stringify(next.suitability) : null,
+      next.pricingSnapshot ? JSON.stringify(next.pricingSnapshot) : null,
       next.dealRevision,
       next.requiresApproval ? 1 : 0,
       next.aiPaused ? 1 : 0,
@@ -2185,15 +2649,44 @@ export async function updateDealTask(
       taskId,
     ]
   );
+  if (patch.dueDate !== undefined && patch.dueDate !== current.dueDate) {
+    await addActivityEvent(
+      current.threadId,
+      "creator",
+      `Rescheduled "${current.title}" from ${current.dueDate ?? "unscheduled"} to ${patch.dueDate ?? "unscheduled"}`
+    );
+    await appendAuditLog({
+      creatorId: current.creatorId,
+      threadId: current.threadId,
+      entityType: "deal",
+      entityId: taskId,
+      action: "task_rescheduled",
+      actor: "creator",
+      details: {
+        before: { dueDate: current.dueDate },
+        after: { dueDate: patch.dueDate ?? null },
+      },
+    });
+  }
   const row = (await db.get("SELECT * FROM deal_tasks WHERE id = ?", [
     taskId,
   ])) as Record<string, unknown>;
   return mapDealTask(row);
 }
 
-export async function deleteDealTask(taskId: string): Promise<void> {
+export async function deleteDealTask(
+  taskId: string,
+  creatorId?: number
+): Promise<void> {
   const db = await getReadyClient();
-  await db.run("DELETE FROM deal_tasks WHERE id = ?", [taskId]);
+  if (creatorId !== undefined) {
+    await db.run("DELETE FROM deal_tasks WHERE id = ? AND creator_id = ?", [
+      taskId,
+      creatorId,
+    ]);
+  } else {
+    await db.run("DELETE FROM deal_tasks WHERE id = ?", [taskId]);
+  }
 }
 
 export async function ensureDefaultChecklistForThread(
@@ -2372,16 +2865,42 @@ export async function createPaymentRecord(input: {
   paidAt?: string | null;
   status?: "pending" | "paid";
   notes?: string | null;
+  allowOverpayment?: boolean;
 }): Promise<PaymentRecord> {
   const db = await getReadyClient();
   const thread = await getThread(input.threadId, input.creatorId);
   if (!thread) {
     throw new Error(`Thread not found: ${input.threadId}`);
   }
+  const roundedAmount = Math.round(input.amount);
+  if (!Number.isFinite(roundedAmount) || roundedAmount <= 0) {
+    throw new Error("Payment amount must be greater than zero.");
+  }
+
   const dup = await findDuplicatePayment(input);
   if (dup) {
     throw new Error("A matching payment entry already exists for this deal.");
   }
+
+  // Overpayment validation unless creator explicitly confirms an exception or enters refund/correction
+  if (
+    input.kind !== "refund" &&
+    input.kind !== "correction" &&
+    thread.agreedTotal !== null &&
+    thread.agreedTotal > 0 &&
+    !input.allowOverpayment
+  ) {
+    const existing = await listPayments(input.threadId, thread.creatorId);
+    const activeTotal = existing
+      .filter((p) => p.kind !== "refund" && p.kind !== "correction")
+      .reduce((s, p) => s + p.amount, 0);
+    if (activeTotal + roundedAmount > thread.agreedTotal) {
+      throw new Error(
+        `Recording ${thread.currency} ${roundedAmount.toLocaleString()} brings total logged payments to ${thread.currency} ${(activeTotal + roundedAmount).toLocaleString()}, exceeding the agreed fee (${thread.currency} ${thread.agreedTotal.toLocaleString()}). Confirm overpayment override if intentional.`
+      );
+    }
+  }
+
   const id = `pay_${crypto.randomUUID().slice(0, 10)}`;
   const now = new Date().toISOString();
   const status = input.status === "paid" || input.paidAt ? "paid" : "pending";
@@ -2398,7 +2917,7 @@ export async function createPaymentRecord(input: {
       input.threadId,
       thread.brandName || thread.senderName,
       input.kind,
-      Math.max(0, Math.round(input.amount)),
+      roundedAmount,
       (input.currency ?? thread.currency).toUpperCase(),
       input.invoiceReference ?? null,
       input.dueDate ?? null,
@@ -2409,6 +2928,21 @@ export async function createPaymentRecord(input: {
       now,
     ]
   );
+
+  await appendAuditLog({
+    creatorId: thread.creatorId,
+    threadId: input.threadId,
+    entityType: "payment",
+    entityId: id,
+    action: `payment_created_${input.kind}`,
+    actor: "creator",
+    details: {
+      amount: roundedAmount,
+      currency: (input.currency ?? thread.currency).toUpperCase(),
+      status,
+      invoiceReference: input.invoiceReference ?? null,
+    },
+  });
 
   await syncThreadPaymentStatus(input.threadId);
   const row = (await db.get("SELECT * FROM payments WHERE id = ?", [id])) as Record<string, unknown>;
@@ -2443,12 +2977,14 @@ export async function updatePaymentRecord(
   const nextStatus = patch.status ?? (current.status === "overdue" ? "pending" : current.status);
   const nextPaidAt =
     nextStatus === "paid" ? patch.paidAt ?? current.paidAt ?? new Date().toISOString().slice(0, 10) : null;
+  const nextAmount =
+    patch.amount !== undefined ? Math.max(0, Math.round(patch.amount)) : current.amount;
 
   await db.run(
-    `UPDATE payments SET kind = ?, amount = ?, invoice_reference = ?, due_date = ?, paid_at = ?, status = ?, notes = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE payments SET kind = ?, amount = ?, invoice_reference = ?, due_date = ?, paid_at = ?, status = ?, notes = ?, updated_at = ? WHERE id = ? AND creator_id = ?`,
     [
       patch.kind ?? current.kind,
-      patch.amount !== undefined ? Math.max(0, Math.round(patch.amount)) : current.amount,
+      nextAmount,
       patch.invoiceReference !== undefined ? patch.invoiceReference : current.invoiceReference,
       patch.dueDate !== undefined ? patch.dueDate : current.dueDate,
       nextPaidAt,
@@ -2456,8 +2992,19 @@ export async function updatePaymentRecord(
       patch.notes !== undefined ? patch.notes : current.notes,
       new Date().toISOString(),
       paymentId,
+      current.creatorId,
     ]
   );
+
+  await appendAuditLog({
+    creatorId: current.creatorId,
+    threadId: current.threadId,
+    entityType: "payment",
+    entityId: paymentId,
+    action: "payment_updated",
+    actor: "creator",
+    details: { previousStatus: current.status, nextStatus, previousAmount: current.amount, nextAmount },
+  });
 
   await syncThreadPaymentStatus(current.threadId);
   const row = (await db.get("SELECT * FROM payments WHERE id = ?", [
@@ -2466,11 +3013,24 @@ export async function updatePaymentRecord(
   return mapPayment(row);
 }
 
-export async function deletePaymentRecord(paymentId: string): Promise<void> {
+export async function deletePaymentRecord(
+  paymentId: string,
+  creatorId?: number
+): Promise<void> {
   const db = await getReadyClient();
-  const row = await db.get("SELECT thread_id FROM payments WHERE id = ?", [paymentId]);
-  await db.run("DELETE FROM payments WHERE id = ?", [paymentId]);
-  if (row?.thread_id) {
+  const row =
+    creatorId !== undefined
+      ? await db.get("SELECT thread_id, creator_id FROM payments WHERE id = ? AND creator_id = ?", [
+          paymentId,
+          creatorId,
+        ])
+      : await db.get("SELECT thread_id, creator_id FROM payments WHERE id = ?", [paymentId]);
+  if (!row) return;
+  await db.run("DELETE FROM payments WHERE id = ? AND creator_id = ?", [
+    paymentId,
+    Number(row.creator_id),
+  ]);
+  if (row.thread_id) {
     await syncThreadPaymentStatus(String(row.thread_id));
   }
 }
@@ -2481,12 +3041,18 @@ export async function syncThreadPaymentStatus(threadId: string): Promise<void> {
   const records = await listPayments(threadId, thread.creatorId);
   if (records.length === 0) return;
 
-  const paidSum = records.filter((p) => p.status === "paid").reduce((s, p) => s + p.amount, 0);
+  const grossPaid = records
+    .filter((p) => p.status === "paid" && p.kind !== "refund" && p.kind !== "correction")
+    .reduce((s, p) => s + p.amount, 0);
+  const adjustments = records
+    .filter((p) => p.status === "paid" && (p.kind === "refund" || p.kind === "correction"))
+    .reduce((s, p) => s + p.amount, 0);
+  const paidSum = Math.max(0, grossPaid - adjustments);
   const hasOverdue = records.some((p) => p.status === "overdue");
   const hasDepositPending = records.some((p) => p.kind === "deposit" && p.status !== "paid");
   const agreed = thread.agreedTotal ?? 0;
 
-  let nextStatus: PaymentStatus = "awaiting_payment";
+  let nextStatus: PaymentStatus = "pending";
   if (hasOverdue) {
     nextStatus = "overdue";
   } else if (agreed > 0 && paidSum >= agreed) {
@@ -2610,6 +3176,64 @@ export async function updateBrandRecord(
   return mapBrand(updated);
 }
 
+export async function mergeBrands(input: {
+  creatorId: number;
+  sourceBrandId: string;
+  targetBrandId: string;
+}): Promise<BrandRecord> {
+  if (input.sourceBrandId === input.targetBrandId) {
+    throw new Error("Cannot merge a brand record into itself.");
+  }
+  const db = await getReadyClient();
+  const srcRow = await db.get(
+    "SELECT * FROM brands WHERE id = ? AND creator_id = ?",
+    [input.sourceBrandId, input.creatorId]
+  );
+  const tgtRow = await db.get(
+    "SELECT * FROM brands WHERE id = ? AND creator_id = ?",
+    [input.targetBrandId, input.creatorId]
+  );
+  if (!srcRow || !tgtRow) {
+    throw new Error("Source or target brand record was not found.");
+  }
+  const src = mapBrand(srcRow);
+  const tgt = mapBrand(tgtRow);
+  const mergedNotes = [tgt.notes, src.notes]
+    .filter((n): n is string => Boolean(n && n.trim()))
+    .join("\n---\n");
+
+  await db.run(
+    "UPDATE threads SET brand_id = ? WHERE brand_id = ? AND creator_id = ?",
+    [input.targetBrandId, input.sourceBrandId, input.creatorId]
+  );
+  await db.run(
+    "UPDATE brands SET contact_email = COALESCE(contact_email, ?), contact_name = COALESCE(contact_name, ?), notes = ?, updated_at = ? WHERE id = ?",
+    [
+      src.contactEmail,
+      src.contactName,
+      mergedNotes || null,
+      new Date().toISOString(),
+      input.targetBrandId,
+    ]
+  );
+  await db.run(
+    "DELETE FROM brands WHERE id = ? AND creator_id = ?",
+    [input.sourceBrandId, input.creatorId]
+  );
+  await appendAuditLog({
+    creatorId: input.creatorId,
+    entityType: "brand",
+    entityId: input.targetBrandId,
+    action: "brands_merged",
+    actor: "creator",
+    details: { mergedFromId: input.sourceBrandId, mergedFromName: src.name },
+  });
+  const updated = (await db.get("SELECT * FROM brands WHERE id = ?", [
+    input.targetBrandId,
+  ])) as Record<string, unknown>;
+  return mapBrand(updated);
+}
+
 export async function getBrandHistoryForThread(thread: Thread): Promise<BrandSummary | null> {
   const summaries = await listBrandSummaries(thread.creatorId);
   return (
@@ -2727,6 +3351,7 @@ export async function findOutboundDeliveryByExternalId(
 
 export async function listApprovalsForCreator(creatorId = 1): Promise<ApprovalRecord[]> {
   const db = await getReadyClient();
+  await expireOverdueApprovals(db, { creatorId });
   const rows = await db.all(
     "SELECT * FROM approvals WHERE creator_id = ? ORDER BY created_at DESC LIMIT 50",
     [creatorId]
@@ -2951,4 +3576,126 @@ export async function getDailyAiUsageCount(
     [creatorId, provider, since]
   );
   return Number(row?.cnt || 0);
+}
+
+// --- Official Instagram OAuth Connections (Encrypted at Rest) ---
+
+export async function upsertInstagramConnection(input: {
+  creatorId: number;
+  igUserId: string;
+  igUsername?: string | null;
+  accessToken: string;
+  authKind?: "instagram_login" | "page_graph";
+  expiresAt?: string | null;
+  scopes?: string[];
+}): Promise<InstagramConnectionRecord> {
+  const db = await getReadyClient();
+  const now = new Date().toISOString();
+  const encrypted = encryptSecretToken(input.accessToken);
+  const authKind = input.authKind ?? "instagram_login";
+  const scopesJson = JSON.stringify(input.scopes ?? []);
+
+  const existing = await db.get(
+    "SELECT creator_id FROM instagram_connections WHERE creator_id = ?",
+    [input.creatorId]
+  );
+  if (existing) {
+    await db.run(
+      `UPDATE instagram_connections
+       SET ig_user_id = ?, ig_username = ?, encrypted_access_token = ?, auth_kind = ?,
+           expires_at = ?, scopes_json = ?, status = 'connected', updated_at = ?
+       WHERE creator_id = ?`,
+      [
+        input.igUserId,
+        input.igUsername ?? null,
+        encrypted,
+        authKind,
+        input.expiresAt ?? null,
+        scopesJson,
+        now,
+        input.creatorId,
+      ]
+    );
+  } else {
+    await db.run(
+      `INSERT INTO instagram_connections (creator_id, ig_user_id, ig_username, encrypted_access_token, auth_kind, expires_at, scopes_json, status, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'connected', ?)`,
+      [
+        input.creatorId,
+        input.igUserId,
+        input.igUsername ?? null,
+        encrypted,
+        authKind,
+        input.expiresAt ?? null,
+        scopesJson,
+        now,
+      ]
+    );
+  }
+
+  return {
+    creatorId: input.creatorId,
+    igUserId: input.igUserId,
+    igUsername: input.igUsername ?? null,
+    accessToken: input.accessToken,
+    authKind,
+    expiresAt: input.expiresAt ?? null,
+    scopes: input.scopes ?? [],
+    status: "connected",
+    updatedAt: now,
+  };
+}
+
+export async function getInstagramConnectionForCreator(
+  creatorId: number
+): Promise<InstagramConnectionRecord | null> {
+  const db = await getReadyClient();
+  const row = await db.get(
+    "SELECT * FROM instagram_connections WHERE creator_id = ?",
+    [creatorId]
+  );
+  if (!row) return null;
+  const token = decryptSecretToken(String(row.encrypted_access_token || ""));
+  if (!token) return null;
+  const expiresAt = row.expires_at ? String(row.expires_at) : null;
+  const isExpired = Boolean(expiresAt && Date.parse(expiresAt) <= Date.now());
+  const rawStatus = String(row.status || "connected");
+  const status: InstagramConnectionRecord["status"] = isExpired
+    ? "connection_expired"
+    : rawStatus === "permission_restricted" || rawStatus === "connection_expired"
+      ? rawStatus
+      : "connected";
+
+  return {
+    creatorId: Number(row.creator_id),
+    igUserId: String(row.ig_user_id),
+    igUsername: row.ig_username ? String(row.ig_username) : null,
+    accessToken: token,
+    authKind:
+      row.auth_kind === "page_graph" ? "page_graph" : "instagram_login",
+    expiresAt,
+    scopes: safeParseJson<string[]>(row.scopes_json, []),
+    status,
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export async function markInstagramConnectionStatus(
+  creatorId: number,
+  status: InstagramConnectionRecord["status"]
+): Promise<void> {
+  const db = await getReadyClient();
+  await db.run(
+    "UPDATE instagram_connections SET status = ?, updated_at = ? WHERE creator_id = ?",
+    [status, new Date().toISOString(), creatorId]
+  );
+}
+
+export async function disconnectInstagramForCreator(
+  creatorId: number
+): Promise<void> {
+  const db = await getReadyClient();
+  await db.run("DELETE FROM instagram_connections WHERE creator_id = ?", [
+    creatorId,
+  ]);
 }

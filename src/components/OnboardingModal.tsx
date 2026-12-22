@@ -235,6 +235,9 @@ export function OnboardingModal({
                 />
               </label>
             </div>
+            <p className="rounded-[7px] border border-[#E4D5BC] bg-[#F5EEE2]/70 px-3 py-2 text-[12px] text-[#73521D]">
+              Privacy safeguard: Private floor rates are never shared with brands, public rate cards, or AI prompts.
+            </p>
             <label className="flex min-h-[44px] items-center gap-3 rounded-[8px] border border-[#DED8CD] bg-[#F7F4ED] px-3.5 py-2">
               <input
                 type="checkbox"

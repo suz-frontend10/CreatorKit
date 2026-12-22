@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   addActivityEvent,
+  appendAuditLog,
   getThread,
   getThreadWithMessages,
   listActivityEvents,
@@ -97,6 +98,21 @@ export async function PATCH(
             0,
           confirmedPostDate: body.confirmedPostDate,
         });
+        await appendAuditLog({
+          creatorId: session.creatorId,
+          threadId: id,
+          entityType: "deal",
+          entityId: id,
+          action: "stage_confirmed_agreed",
+          actor: session.email,
+          details: {
+            before: { stage: current.stage, agreedTotal: current.agreedTotal },
+            after: {
+              stage: confirmed.stage,
+              agreedTotal: confirmed.agreedTotal,
+            },
+          },
+        });
         return NextResponse.json({ thread: confirmed });
       }
       await addActivityEvent(
@@ -104,6 +120,15 @@ export async function PATCH(
         "creator",
         `Updated negotiation stage from ${current.stage} to ${body.stage}`
       );
+      await appendAuditLog({
+        creatorId: session.creatorId,
+        threadId: id,
+        entityType: "deal",
+        entityId: id,
+        action: "stage_updated",
+        actor: session.email,
+        details: { before: { stage: current.stage }, after: { stage: body.stage } },
+      });
     }
 
     if (body.deliveryStatus && body.deliveryStatus !== current.deliveryStatus) {
@@ -119,6 +144,18 @@ export async function PATCH(
         "creator",
         `Updated delivery status to ${body.deliveryStatus.replace(/_/g, " ")}`
       );
+      await appendAuditLog({
+        creatorId: session.creatorId,
+        threadId: id,
+        entityType: "deal",
+        entityId: id,
+        action: "delivery_status_updated",
+        actor: session.email,
+        details: {
+          before: { deliveryStatus: current.deliveryStatus },
+          after: { deliveryStatus: body.deliveryStatus },
+        },
+      });
     }
 
     if (body.paymentStatus && body.paymentStatus !== current.paymentStatus) {
@@ -129,6 +166,18 @@ export async function PATCH(
       if (!check.valid) {
         return NextResponse.json({ error: check.reason }, { status: 400 });
       }
+      await appendAuditLog({
+        creatorId: session.creatorId,
+        threadId: id,
+        entityType: "deal",
+        entityId: id,
+        action: "payment_status_updated",
+        actor: session.email,
+        details: {
+          before: { paymentStatus: current.paymentStatus },
+          after: { paymentStatus: body.paymentStatus },
+        },
+      });
     }
 
     if (body.requiresApproval === false) {
@@ -144,7 +193,7 @@ export async function PATCH(
     void _postDate;
 
     await updateThread(id, patchFields);
-    const thread = await getThreadWithMessages(id);
+    const thread = await getThreadWithMessages(id, session.creatorId);
     return NextResponse.json({ thread });
   } catch (error) {
     const message =

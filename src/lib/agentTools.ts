@@ -157,7 +157,6 @@ export async function executeAllowlistedTool(
         preferredCategories: ctx.profile.preferredCategories,
         disallowedCategories: ctx.profile.disallowedCategories,
         acceptGiftedCollabs: ctx.profile.acceptGiftedCollabs,
-        barterMinValue: ctx.profile.barterMinValue,
       };
     }
 

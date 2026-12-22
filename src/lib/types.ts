@@ -17,11 +17,25 @@ export type DeliveryStatus =
 
 export type PaymentStatus =
   | "not_invoiced"
+  | "pending"
   | "awaiting_deposit"
   | "partially_paid"
   | "awaiting_payment"
   | "paid"
   | "overdue";
+
+export type ApprovalStatus =
+  | "draft"
+  | "pending_approval"
+  | "approved"
+  | "rejected"
+  | "expired"
+  | "superseded"
+  | "sending"
+  | "sent"
+  | "failed";
+
+export type RoundingRule = "nearest_integer" | "round_up_10" | "round_down_10";
 
 export type MessageIntent =
   | "brand_deal"
@@ -104,12 +118,14 @@ export interface CreatorProfile {
   acceptGiftedCollabs: boolean;
   barterMinValue: number;
   sharePricingInTelegram: boolean;
+  telegramChatId?: string | null;
   digestEnabled: boolean;
   quietHoursStart: string; // HH:MM
   quietHoursEnd: string; // HH:MM
   quietHoursEnabled: boolean;
   availability: CreatorAvailability;
   rateCardVersion: number;
+  isDemoAccount?: boolean;
   updatedAt: string;
 }
 
@@ -154,11 +170,17 @@ export interface PricingBreakdown {
   currency: string;
   baseMinor: number;
   addonMinor: number;
+  discountMinor?: number;
+  discountAmount?: number;
+  roundingRule?: RoundingRule;
   targetTotal: number;
   floorTotal: number;
   brandOffer: number | null;
   gapFromTarget: number | null;
   gapFromFloor: number | null;
+  rateCardVersion?: number;
+  snapshotAt?: string;
+  warnings?: string[];
   lineItems: Array<{
     label: string;
     quantity: number;
@@ -175,10 +197,32 @@ export interface ApprovalRecord {
   messageId: string;
   messageHash: string;
   dealRevision: number;
+  brandOfferVersion?: number;
   rateCardVersion: number;
-  status: "pending" | "approved" | "invalidated" | "expired";
+  proposedBudget?: number | null;
+  quotedTotal?: number | null;
+  deliverables?: string[];
+  usageRightsRequested?: string | null;
+  paymentTerms?: string | null;
+  pricingSnapshot?: PricingBreakdown | null;
+  status: ApprovalStatus | "pending" | "invalidated";
   expiresAt: string;
+  approvedAt?: string | null;
+  approvedBy?: string | null;
   consumedAt: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface CommercialAuditLog {
+  id: string;
+  creatorId: number;
+  threadId: string | null;
+  entityType: "approval" | "pricing" | "payment" | "deal" | "auth" | "brand";
+  entityId: string;
+  action: string;
+  actor: string;
+  details: Record<string, unknown>;
   createdAt: string;
 }
 
@@ -231,8 +275,10 @@ export interface Thread {
   paymentTerms: string | null;
   missingRequirements: string[];
   suitability: SuitabilityAssessment | null;
+  pricingSnapshot?: PricingBreakdown | null;
   dealRevision: number;
   requiresApproval: boolean;
+  latestApproval?: ApprovalRecord | null;
   aiPaused: boolean;
   archived: boolean;
   isDemo: boolean;
@@ -261,6 +307,7 @@ export interface Message {
 export interface ThreadWithMessages extends Thread {
   messages: Message[];
   activeApproval: ApprovalRecord | null;
+  latestApproval?: ApprovalRecord | null;
   latestDelivery: OutboundDeliveryRecord | null;
 }
 
@@ -295,7 +342,7 @@ export interface PaymentRecord {
   creatorId: number;
   threadId: string;
   brandName: string;
-  kind: "deposit" | "partial" | "final" | "full";
+  kind: "deposit" | "partial" | "final" | "full" | "refund" | "correction";
   amount: number;
   currency: string;
   invoiceReference: string | null;
@@ -409,10 +456,24 @@ export interface IntegrationItemStatus {
   actionHint?: string;
 }
 
+export interface InstagramConnectionRecord {
+  creatorId: number;
+  igUserId: string;
+  igUsername: string | null;
+  accessToken: string;
+  authKind: "instagram_login" | "page_graph";
+  expiresAt: string | null;
+  scopes: string[];
+  status: "connected" | "connection_expired" | "permission_restricted";
+  updatedAt: string;
+}
+
 export interface IntegrationStatus {
   geminiConfigured: boolean;
   geminiModel: string;
   instagramConfigured: boolean;
+  instagramOAuthConfigured?: boolean;
+  instagramUsername?: string | null;
   metaVerifyTokenSet: boolean;
   metaAppSecretSet: boolean;
   telegramConfigured: boolean;

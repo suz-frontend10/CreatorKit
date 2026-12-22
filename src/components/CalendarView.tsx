@@ -12,6 +12,11 @@ import {
   Trash2,
 } from "lucide-react";
 import type { DealTask, DealTaskCategory, Thread } from "@/lib/types";
+import {
+  addDaysIso,
+  detectCalendarConflicts,
+  formatDateInTimezone,
+} from "@/lib/timezone";
 import { EditorialPageHeader, SectionLabel, StudioButton } from "./ui";
 
 interface CalendarViewProps {
@@ -46,14 +51,16 @@ export function CalendarView({
   onRefresh,
   onOpenThread,
 }: CalendarViewProps) {
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const soonCutoff = new Date(Date.now() + 3 * 86_400_000)
-    .toISOString()
-    .slice(0, 10);
+  const todayIso = formatDateInTimezone(new Date(), timezone);
+  const soonCutoff = addDaysIso(todayIso, 3);
+  const conflicts = useMemo(
+    () => detectCalendarConflicts(tasks, threads, todayIso),
+    [tasks, threads, todayIso]
+  );
 
   const [monthCursor, setMonthCursor] = useState(() => {
-    const d = new Date();
-    return new Date(d.getFullYear(), d.getMonth(), 1);
+    const [y, m] = todayIso.split("-").map(Number);
+    return new Date(y, (m || 1) - 1, 1);
   });
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<
@@ -127,11 +134,16 @@ export function CalendarView({
   }
 
   async function updateDueDate(taskId: string, dueDate: string) {
-    await fetch("/api/tasks", {
+    const res = await fetch("/api/tasks", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: taskId, dueDate: dueDate || null }),
     });
+    if (res.ok) {
+      setReminderNotice(
+        `Updated deadline to ${dueDate || "unscheduled"} and recorded change in dossier history.`
+      );
+    }
     await onRefresh();
   }
 
@@ -232,6 +244,36 @@ export function CalendarView({
       {reminderNotice && (
         <div className="rounded-[7px] border border-[#DED8CD] bg-[#FFFDF9] px-4 py-2.5 text-xs text-[#292824]">
           {reminderNotice}
+        </div>
+      )}
+
+      {conflicts.length > 0 && (
+        <div className="rounded-[10px] border border-[#E4D5BC] bg-[#F5EEE2] p-4 space-y-2">
+          <p className="text-[12px] font-medium uppercase tracking-[0.08em] text-[#73521D]">
+            Schedule &amp; exclusivity conflicts detected ({conflicts.length})
+          </p>
+          <div className="divide-y divide-[#E4D5BC]/70">
+            {conflicts.map((conflict) => (
+              <div
+                key={conflict.id}
+                className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs text-[#292824]"
+              >
+                <div>
+                  <p className="font-medium">{conflict.title}</p>
+                  <p className="text-[#73521D]">{conflict.detail}</p>
+                </div>
+                {conflict.threadIds[0] && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenThread(conflict.threadIds[0])}
+                    className="rounded-[6px] border border-[#E4D5BC] bg-[#FFFDF9] px-2.5 py-1 font-medium text-[#6B303A] hover:bg-[#EADADD]/40"
+                  >
+                    Review thread
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

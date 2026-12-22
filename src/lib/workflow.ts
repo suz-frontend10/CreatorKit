@@ -4,22 +4,26 @@ import {
   addActivityEvent,
   addMessage,
   addNotification,
+  appendAuditLog,
   claimApprovalAndCreateOutbox,
   createApprovalRecord,
   createOutboundDelivery,
   createThread,
   ensureDefaultChecklistForThread,
+  finalizeApprovalStatus,
   findMessageByExternalId,
   findOutboundDeliveryByExternalId,
   findThreadByIgSenderId,
   getActiveApprovalForThread,
   getBrandHistoryForThread,
   getCreatorProfile,
+  getInstagramConnectionForCreator,
   getThread,
   getThreadWithMessages,
   invalidatePendingApprovals,
   listPayments,
   listRateCardItems,
+  markInstagramConnectionStatus,
   markWebhookProcessedIfNew,
   rejectPendingMessagesForThread,
   updateMessage,
@@ -27,6 +31,30 @@ import {
   updateThread,
 } from "./db";
 import { sendInstagramDm } from "./instagram";
+import { logStructuredEvent } from "./logger";
+
+async function sendDmForCreator(
+  creatorId: number,
+  recipientId: string,
+  text: string
+) {
+  const conn = await getInstagramConnectionForCreator(creatorId);
+  const res = await sendInstagramDm(
+    recipientId,
+    text,
+    conn && conn.status === "connected"
+      ? {
+          accessToken: conn.accessToken,
+          accountId: conn.igUserId,
+          authKind: conn.authKind,
+        }
+      : undefined
+  );
+  if (res.tokenExpired && conn) {
+    await markInstagramConnectionStatus(creatorId, "connection_expired");
+  }
+  return res;
+}
 import {
   isInstagramMessagingWindowOpen,
   validateNegotiationTransition,
@@ -186,8 +214,10 @@ export async function handleInboundDm(
       "Draft-only assistance mode is active — review before sending.";
   }
 
+  const isSandbox = Boolean(profile.isDemoAccount || existingThread.isDemo);
+
   // Enforce 24-hour Instagram messaging window even for automatic replies
-  if (!requiresApproval && input.source === "instagram") {
+  if (!requiresApproval && input.source === "instagram" && !isSandbox) {
     const windowCheck = isInstagramMessagingWindowOpen(
       existingThread.lastBrandMessageAt ?? nowIso
     );
@@ -206,8 +236,12 @@ export async function handleInboundDm(
 
   if (!requiresApproval) {
     const delivery =
-      input.source === "instagram"
-        ? await sendInstagramDm(existingThread.igSenderId, decision.suggestedReply)
+      input.source === "instagram" && !isSandbox
+        ? await sendDmForCreator(
+            existingThread.creatorId,
+            existingThread.igSenderId,
+            decision.suggestedReply
+          )
         : {
             delivered: true,
             uncertain: false,
@@ -326,6 +360,7 @@ export async function handleInboundDm(
     timeline: decision.extractedDeal.timeline ?? existingThread.timeline,
     missingRequirements: decision.extractedDeal.missingRequirements,
     suitability: decision.suitability,
+    pricingSnapshot: decision.pricingBreakdown,
     dealRevision: nextRevision,
     requiresApproval,
     lastBrandMessageAt: nowIso,
@@ -340,6 +375,12 @@ export async function handleInboundDm(
       messageBody: outboundMessage.body,
       dealRevision: updated.dealRevision,
       rateCardVersion: profile.rateCardVersion,
+      proposedBudget: updated.proposedBudget,
+      quotedTotal: updated.quotedTotal,
+      deliverables: updated.deliverables,
+      usageRightsRequested: updated.usageRightsRequested,
+      paymentTerms: updated.paymentTerms,
+      pricingSnapshot: decision.pricingBreakdown,
     });
 
     await addNotification({
@@ -351,12 +392,14 @@ export async function handleInboundDm(
       dedupeKey: `approval:${approval.id}`,
     });
 
-    await sendTelegramApprovalAlert({
-      thread: updated,
-      pendingMessage: outboundMessage,
-      approval,
-      profile,
-    }).catch(() => undefined);
+    if (!isSandbox) {
+      await sendTelegramApprovalAlert({
+        thread: updated,
+        pendingMessage: outboundMessage,
+        approval,
+        profile,
+      }).catch(() => undefined);
+    }
   }
 
   return {
@@ -444,6 +487,7 @@ export async function approvePendingReply(input: {
   messageId?: string;
   editedBody?: string;
   approvalToken?: string;
+  approvedBy?: string;
 }): Promise<{
   thread: ThreadWithMessages;
   sentMessage: Message;
@@ -457,6 +501,7 @@ export async function approvePendingReply(input: {
   }
 
   const profile = await getCreatorProfile(full.creatorId);
+  const isSandbox = Boolean(profile.isDemoAccount || full.isDemo);
   const pending = input.messageId
     ? full.messages.find(
         (m) => m.id === input.messageId && m.status === "pending_approval"
@@ -481,35 +526,52 @@ export async function approvePendingReply(input: {
     };
   }
 
+  if (!activeApproval && full.latestApproval) {
+    const staleStatus = full.latestApproval.status;
+    if (
+      staleStatus === "expired" ||
+      staleStatus === "superseded" ||
+      staleStatus === "rejected" ||
+      staleStatus === "failed"
+    ) {
+      throw new Error(
+        `This approval is ${staleStatus} and can no longer be sent. Please redraft a fresh response.`
+      );
+    }
+  }
+
   if (activeApproval) {
-    if (Date.parse(activeApproval.expiresAt) < Date.now()) {
-      await invalidatePendingApprovals(full.id);
+    if (Date.parse(activeApproval.expiresAt) <= Date.now()) {
+      await invalidatePendingApprovals(full.id, "superseded");
       throw new Error("This approval expired. Please regenerate a fresh draft.");
     }
     if (
       activeApproval.dealRevision !== full.dealRevision ||
       activeApproval.rateCardVersion !== profile.rateCardVersion
     ) {
-      await invalidatePendingApprovals(full.id);
+      await invalidatePendingApprovals(full.id, "superseded");
       throw new Error(
         "Deal terms or rate card changed since this draft was created. Please regenerate the draft."
       );
     }
     const edited = input.editedBody?.trim();
+    if (input.approvalToken && edited && edited !== pending.body) {
+      throw new Error("External approval tokens cannot modify outgoing message text.");
+    }
     if (!edited || edited === pending.body) {
       const currentHash = crypto
         .createHash("sha256")
         .update(pending.body)
         .digest("hex");
       if (currentHash !== activeApproval.messageHash) {
-        await invalidatePendingApprovals(full.id);
+        await invalidatePendingApprovals(full.id, "superseded");
         throw new Error("Draft integrity check failed. Please regenerate.");
       }
     }
   }
 
   // Enforce 24-hour Instagram messaging window before execution (Scenario G)
-  if (full.source === "instagram") {
+  if (full.source === "instagram" && !isSandbox) {
     const windowCheck = isInstagramMessagingWindowOpen(full.lastBrandMessageAt);
     if (!windowCheck.open) {
       return {
@@ -529,20 +591,31 @@ export async function approvePendingReply(input: {
 
   // Single-use atomic approval claim + transactional outbox entry (Scenario I)
   let outboxId: string | null = null;
+  const deliveryChannel: "instagram" | "simulator" = isSandbox ? "simulator" : full.source;
   if (activeApproval) {
     const claim = await claimApprovalAndCreateOutbox({
       approvalId: activeApproval.id,
       creatorId: profile.id,
       threadId: full.id,
       messageId: pending.id,
-      channel: full.source,
+      channel: deliveryChannel,
       recipientId: full.igSenderId,
       body: finalBody,
       idempotencyKey: `apr_claim:${activeApproval.id}`,
+      approvedBy: input.approvedBy ?? profile.email,
     });
     if (!claim.claimed) {
       if (claim.reason === "expired") {
         throw new Error("This approval expired. Please regenerate a fresh draft.");
+      }
+      if (
+        claim.reason === "superseded" ||
+        claim.reason === "terms_changed" ||
+        claim.reason === "deliverables_changed"
+      ) {
+        throw new Error(
+          "Commercial terms or rate card changed since this draft was created. Please redraft before sending."
+        );
       }
       return {
         thread: (await getThreadWithMessages(full.id))!,
@@ -558,7 +631,7 @@ export async function approvePendingReply(input: {
       threadId: full.id,
       messageId: pending.id,
       approvalId: null,
-      channel: full.source,
+      channel: deliveryChannel,
       recipientId: full.igSenderId,
       body: finalBody,
       status: "approved",
@@ -572,8 +645,8 @@ export async function approvePendingReply(input: {
   }
 
   const delivery =
-    full.source === "instagram"
-      ? await sendInstagramDm(full.igSenderId, finalBody)
+    deliveryChannel === "instagram"
+      ? await sendDmForCreator(full.creatorId, full.igSenderId, finalBody)
       : {
           delivered: true,
           uncertain: false,
@@ -594,6 +667,13 @@ export async function approvePendingReply(input: {
     });
   }
 
+  if (activeApproval) {
+    await finalizeApprovalStatus(
+      activeApproval.id,
+      delivery.delivered ? "sent" : "failed"
+    );
+  }
+
   const sentMessage = await updateMessage(pending.id, {
     body: finalBody,
     status: "sent",
@@ -604,6 +684,27 @@ export async function approvePendingReply(input: {
   await updateThread(full.id, {
     requiresApproval: false,
     lastMessagePreview: finalBody,
+  });
+
+  await appendAuditLog({
+    creatorId: profile.id,
+    threadId: full.id,
+    entityType: "approval",
+    entityId: activeApproval?.id ?? pending.id,
+    action: delivery.delivered
+      ? wasEdited
+        ? "edited_and_sent"
+        : "approved_and_sent"
+      : "send_failed",
+    actor: input.approvedBy ?? profile.email,
+    details: { channel: deliveryChannel, uncertain: Boolean(delivery.uncertain) },
+  });
+
+  logStructuredEvent({
+    event: "approval_executed",
+    creatorId: profile.id,
+    threadId: full.id,
+    details: { delivered: delivery.delivered, channel: deliveryChannel },
   });
 
   await addActivityEvent(
@@ -669,6 +770,18 @@ export async function confirmDealAgreement(input: {
     "creator",
     `Confirmed collaboration agreement (${full.currency} ${Math.round(input.agreedTotal).toLocaleString()})`
   );
+  await appendAuditLog({
+    creatorId: full.creatorId,
+    threadId: full.id,
+    entityType: "deal",
+    entityId: full.id,
+    action: "deal_confirmed_agreed",
+    actor: "creator",
+    details: {
+      agreedTotal: Math.max(0, Math.round(input.agreedTotal)),
+      confirmedPostDate: input.confirmedPostDate ?? null,
+    },
+  });
 
   return (await getThreadWithMessages(full.id))!;
 }
@@ -726,6 +839,7 @@ export async function regenerateDraftReply(input: {
   const updated = await updateThread(full.id, {
     quotedTotal: decision.quotedTotal ?? full.quotedTotal,
     floorTotal: decision.floorTotal ?? full.floorTotal,
+    pricingSnapshot: decision.pricingBreakdown ?? full.pricingSnapshot,
     dealRevision: full.dealRevision + 1,
     requiresApproval: true,
     aiPaused: false,
@@ -738,6 +852,12 @@ export async function regenerateDraftReply(input: {
     messageBody: draftMessage.body,
     dealRevision: updated.dealRevision,
     rateCardVersion: profile.rateCardVersion,
+    proposedBudget: updated.proposedBudget,
+    quotedTotal: updated.quotedTotal,
+    deliverables: updated.deliverables,
+    usageRightsRequested: updated.usageRightsRequested,
+    paymentTerms: updated.paymentTerms,
+    pricingSnapshot: decision.pricingBreakdown,
   });
 
   await addActivityEvent(
@@ -773,7 +893,10 @@ export async function sendManualReply(input: {
     throw new Error("Reply body cannot be empty.");
   }
 
-  if (full.source === "instagram") {
+  const profile = await getCreatorProfile(full.creatorId);
+  const isSandbox = Boolean(profile.isDemoAccount || full.isDemo);
+
+  if (full.source === "instagram" && !isSandbox) {
     const windowCheck = isInstagramMessagingWindowOpen(full.lastBrandMessageAt);
     if (!windowCheck.open) {
       return {
@@ -787,10 +910,11 @@ export async function sendManualReply(input: {
   }
 
   await rejectPendingMessagesForThread(full.id);
+  await invalidatePendingApprovals(full.id, "superseded");
 
   const delivery =
-    full.source === "instagram"
-      ? await sendInstagramDm(full.igSenderId, cleanBody)
+    full.source === "instagram" && !isSandbox
+      ? await sendDmForCreator(full.creatorId, full.igSenderId, cleanBody)
       : {
           delivered: true,
           channel: "simulator" as const,
@@ -831,6 +955,9 @@ export async function declineDealThread(input: {
   }
 
   await rejectPendingMessagesForThread(full.id);
+  await invalidatePendingApprovals(full.id, "superseded");
+  const profile = await getCreatorProfile(full.creatorId);
+  const isSandbox = Boolean(profile.isDemoAccount || full.isDemo);
 
   let deliveryWarning: string | undefined;
   let preview = full.lastMessagePreview;
@@ -839,6 +966,7 @@ export async function declineDealThread(input: {
     const politeBody =
       "Thank you for thinking of me for this campaign. Unfortunately it isn't the right fit for my schedule right now, so I will have to pass — wishing your team a smooth launch.";
     const windowOpen =
+      isSandbox ||
       full.source !== "instagram" ||
       isInstagramMessagingWindowOpen(full.lastBrandMessageAt).open;
 
@@ -847,8 +975,8 @@ export async function declineDealThread(input: {
         "Instagram 24-hour messaging window expired; marked declined locally without auto-sending.";
     } else {
       const delivery =
-        full.source === "instagram"
-          ? await sendInstagramDm(full.igSenderId, politeBody)
+        full.source === "instagram" && !isSandbox
+          ? await sendDmForCreator(full.creatorId, full.igSenderId, politeBody)
           : {
               delivered: true,
               channel: "simulator" as const,

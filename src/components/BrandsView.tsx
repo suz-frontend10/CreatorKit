@@ -32,6 +32,38 @@ export function BrandsView({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
+  // Detect potential duplicate brand profiles (matching normalized name or email domain)
+  const potentialDuplicate = selected
+    ? brands.find((b) => {
+        if (b.id === selected.id) return false;
+        const n1 = b.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const n2 = selected.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+        return Boolean(n1 && n2 && (n1 === n2 || n1.includes(n2) || n2.includes(n1)));
+      })
+    : undefined;
+
+  async function mergeWithDuplicate(sourceId: string) {
+    if (!selected) return;
+    setSaving(true);
+    setSavedNotice(null);
+    try {
+      const res = await fetch("/api/brands", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "merge",
+          sourceBrandId: sourceId,
+          targetBrandId: selected.id,
+        }),
+      });
+      if (!res.ok) throw new Error("Could not merge brand records.");
+      await onRefresh();
+      setSavedNotice("Duplicate brand history merged.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function selectBrand(brand: BrandSummary) {
     setSelectedId(brand.id);
     setNotes(brand.notes ?? "");
@@ -177,6 +209,22 @@ export function BrandsView({
               {savedNotice && (
                 <div className="rounded-[7px] border border-[#C9D8C9] bg-[#EAF0EA] px-3 py-2 text-xs text-[#3A543A]">
                   {savedNotice}
+                </div>
+              )}
+
+              {potentialDuplicate && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[7px] border border-[#E4D5BC] bg-[#F5EEE2] px-3 py-2 text-xs text-[#73521D]">
+                  <span>
+                    Possible duplicate record detected: <strong>{potentialDuplicate.name}</strong> ({potentialDuplicate.handle})
+                  </span>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => mergeWithDuplicate(potentialDuplicate.id)}
+                    className="rounded-[6px] border border-[#73521D]/40 bg-[#FFFDF9] px-2.5 py-1 font-medium text-[#6B303A] hover:bg-[#EADADD]/40"
+                  >
+                    Merge into {selected.name}
+                  </button>
                 </div>
               )}
 

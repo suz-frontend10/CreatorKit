@@ -1,53 +1,38 @@
 # CreatorKit Pre-Deployment Audit Report
 
-Audit conducted on the release candidate at workspace commit baseline `8c663f6` plus Phases 1–6 stabilization fixes.
+Audit updated after completing **Phases 1–4** of the production-readiness upgrade.
 
 ---
 
-## 1. Initial vs. Current Project Status
+## 1. Current Project Classification
 
 | Feature Area | Actual Classification | Verification Basis |
 | --- | --- | --- |
-| **Today Dashboard, Approval Queue, Inbox, Deals, Dossiers, Calendar, Payments, Rate Card, Brands** | **Implemented & verified** | Built cleanly (`npm run build`), verified via Chromium across desktop/tablet/mobile (`0` console errors, `0` HTTP errors). |
-| **Authentication, Session Revocation & Creator Data Isolation** | **Implemented & verified** | Scrypt hashing, `session_version` token checks, IP rate limiting, cross-creator `null`/`404` isolation (`creatorkit.test.ts` + Scenario `17` + live HTTP `401` smoke tests). |
-| **Deterministic Pricing & Confidential Floor Protection** | **Implemented & verified** | Verified minor/integer unit math, public `/api/rate-card/public` floor stripping, LLM tool output sanitization, and `detectPrivateDataLeak` regex protection. |
-| **Bounded Tool-Calling Agent & Suitability Assessment** | **Implemented (Fallback verified; Live Gemini credential-blocked)** | `agentTools.ts` + `suitability.ts` + `agent.ts` verified across all `30` scenarios in `evaluation.test.ts`; live `@google/genai` API round-trips require setting `GEMINI_API_KEY`. |
-| **Durable Background Jobs & Notifications** | **Implemented & verified** | Persistent `background_jobs` + `notifications` verified via Scenario `19`/`22`, browser `Run checks` (`HTTP 200`), and `CRON_SECRET` endpoint readiness. |
-| **Instagram Graph API & Telegram Bot Integration** | **Implemented; Live delivery blocked by external credentials / Meta App Review** | HMAC verification, fail-closed missing-secret rejection, duplicate `externalMessageId` guard, 24h window enforcement, echo disambiguation, and `delivery_uncertain` outbox states verified via tests and live HTTP `401`/`503` checks. |
+| **Today Journal, Approval Centre, Inbox, Deals, Dossiers, Calendar, Payments + Invoice PDF, Rate Card, Brands + Merge** | **Implemented & verified** | Compiled cleanly (`tsc --noEmit`, `npm run build`), UI/state transitions verified across all components. |
+| **Authentication, Session Revocation, Demo Sandbox Isolation & Ownership** | **Implemented & verified** | Scrypt hashing, `session_version` revocation, isolated `is_demo_account` workspaces with safe reset, and `creator_id`-scoped deletes & public rate card lookups (`creatorkit.test.ts`, `evaluation.test.ts`). |
+| **Centralized Approval Lifecycle & Confidentiality Boundaries** | **Implemented & verified** | Server-enforced approval states (`draft`, `pending_approval`, `approved`, `rejected`, `expired`, `superseded`, `sending`, `sent`, `failed`), atomic claim revalidation, send confirmation dialog, redacted logger (`logger.ts`), and `barterMinValue` / floor exclusion. |
+| **Deterministic Pricing & Timezone Conflict Engine** | **Implemented & verified** | Integer minor-unit pricing with floor-clamped package discounts & configurable rounding (`pricing.ts`), pricing snapshots, plus `timezone.ts` overlapping deadline & exclusivity conflict alerts. |
+| **Bounded Hybrid Agent & Importer** | **Implemented (Fallback verified; Live Gemini credential-blocked)** | Configurable Gemini retry/timeout (`agent.ts`), brief provenance & duplicate detection (`importer.ts`), and prompt-injection hardening verified locally across `52` Vitest tests; live `@google/genai` calls require `GEMINI_API_KEY`. |
+| **Instagram Official OAuth / Graph API & Per-Creator Telegram** | **Implemented; Live delivery blocked by external credentials / Meta App Review** | AES-256-GCM token encryption (`cryptoTokens.ts`), Official Instagram Login OAuth endpoints (`/api/integrations/instagram/connect` & `callback`), `connection_expired` handling, and per-creator Telegram chat ID verification verified via tests (`evaluation.test.ts`). |
 
 ---
 
-## 2. Issues Discovered & Resolved During Audit
+## 2. Key Safety, Reliability & Functional Upgrades (Phases 1–4)
 
-1. **Webhook Signature & Secret Bypass When Optional Env Vars Unset (P0 Fixed)**
-   - `verifyMetaSignature` (`src/lib/instagram.ts`) previously returned `true` when `META_APP_SECRET` was missing, and `/api/webhooks/telegram` only checked `TELEGRAM_WEBHOOK_SECRET` when present. Both now **fail closed** (`401`/`503`) in `NODE_ENV === "production"` or when `INSTAGRAM_ACCESS_TOKEN` / `TELEGRAM_BOT_TOKEN` are set.
-   - Removed the hardcoded `"creatorkit_verify_token"` fallback on `GET /api/webhooks/instagram` in `NODE_ENV === "production"`.
-2. **HTTPS-Only `Secure` Cookie Blocking Local `npm start` over LAN HTTP (P1 Fixed)**
-   - `auth.ts` previously tied `secure: process.env.NODE_ENV === "production"`, which breaks non-HTTPS LAN access (`http://10.102.19.129:3005`) during production-mode builds. Updated to `COOKIE_SECURE === "true"` or `NEXT_PUBLIC_APP_URL.startsWith("https://")`.
-3. **Tracked Build Cache & Incomplete `.gitignore` (P1 Fixed)**
-   - Untracked `tsconfig.tsbuildinfo` via `git rm --cached tsconfig.tsbuildinfo` and updated `.gitignore` with `tsconfig.tsbuildinfo`, `*.db-wal`, `*.db-shm`, `*.zip`, and `.env.*.local`.
-4. **Next.js Workspace Root Detection Warning (Fixed)**
-   - Added `outputFileTracingRoot: path.join(__dirname)` and `poweredByHeader: false` in `next.config.ts`.
-5. **Earlier Audit Fixes Preserved (`PaymentsView`, `policy.ts`, `db.ts`)**
-   - Fixed `syncThreadPaymentStatus` marking partial deposits as `paid` when total paid `< agreedTotal`.
-   - Fixed `detectPrivateDataLeak` regex matching percentage add-on numbers (`15`, `20`) against substrings like `₹20,000`.
-   - Fixed mobile `EditorialPageHeader` button clipping (`320px`/`375px`) and desktop `PaymentsView` 6-column table overflow (`1440px`/`768px`).
+1. **P0 Fixed — Unified Approval Enforcement & Expiration Synchronization**: Expired, superseded, and rejected approvals are invalidated server-side before execution, synchronized in both `ApprovalCentreModal` and `InboxView` (`Approve & Send` disabled with redraft prompt), and logged to `audit_logs`.
+2. **P0 Fixed — Gifted Threshold & Confidentiality Leak Elimination**: Removed `barterMinValue` from seeded demo messages, agent prompts, `get_creator_preferences`, and gifted fallback templates; enforced extended leak regex + redacted server logging (`src/lib/logger.ts`).
+3. **P0 Fixed — Demo Sandbox & Multi-Creator Repository Isolation**: Demo users launch into an isolated per-session workspace (`is_demo_account = 1`) that cannot affect creator `id = 1` or call external Instagram/Telegram APIs; public `/api/rate-card/public` requires `?handle=...` and hides demo cards; `deleteDealTask` / `deletePaymentRecord` enforce `AND creator_id = ?`.
+4. **P1 Fixed — Dashboard Weekly Agenda, Overpayment Guard & Timezone Conflicts**: `OverviewView` strictly bounds `"This week's agenda"` to `[today..+7 days]` in the creator's timezone while elevating overdue tasks, expired drafts, overdue invoices, and expiring usage rights into `"On your desk."`. `PaymentsView` adds overpayment confirmation, `refund`/`correction` types, and printable PDF invoices.
+5. **P2 Completed — Meta OAuth, Telegram Linking, Brief Provenance & Brand Merge**: Added encrypted token persistence (`instagram_connections`), Official Instagram Login OAuth endpoints, per-creator `telegramChatId`, duplicate brief/brand detection, and `mergeBrands`.
 
 ---
 
-## 3. Unnecessary / Redundant Code Removed
+## 3. Verification Summary
 
-- Removed dead helper `calculatePackageEstimate`, unused `PackageEstimate` interface, and unused `calculateDeterministicPricing` import from [`policy.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/policy.ts) (verified zero callers across `src/`).
-- Removed unused `consumeApprovalRecord` import and no-op guard (`void consumeApprovalRecord;`) from [`workflow.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/workflow.ts) (kept exported in `db.ts` where tested).
-- Consolidated overlapping draft reports into the 5-file release documentation set (`README.md`, `ARCHITECTURE.md`, `PRE_DEPLOYMENT_REPORT.md`, `DEPLOYMENT_GUIDE.md`, `INTERVIEW_PREPARATION.md`).
-
----
-
-## 4. Security, Performance & Agent Verification Results
-
-- **Dependency Audit (`npm audit --omit=dev`)**: Reported `2` vulnerabilities (`1` moderate, `1` high in `postcss` via `next@15.5.29`); remediating automatically requires a breaking major jump to `next@16.5.1` (not performed without explicit approval).
-- **Bundle & Startup (`npm run build`)**: Clean compilation with `0` TypeScript errors (`tsc --noEmit`) across Next.js 15 App Router and the async dual PostgreSQL/SQLite persistence layer.
-- **Automated Test Suite (`npm test` via Vitest)**: **`46 / 46` passed** against the local async SQLite backend (`16` foundation/core scenario tests + `30` comprehensive evaluation, concurrency, and security isolation tests); live Postgres query execution requires provisioning a `DATABASE_URL` instance.
+- **TypeScript (`npx tsc --noEmit`)**: `0` errors.
+- **Automated Tests (`npm test` via Vitest)**: **`52 / 52` passed** (`20` in `creatorkit.test.ts` + `32` in `evaluation.test.ts`) against isolated SQLite WAL databases.
+- **Production Build (`npm run build`)**: Clean Next.js 15 production compilation.
+- **Live Credentials Remaining for Production**: `GEMINI_API_KEY`, `META_APP_ID` + `META_APP_SECRET` (with Meta App Review for live external DMs), `META_VERIFY_TOKEN`, and `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` + `TELEGRAM_WEBHOOK_SECRET`.
 - **Production Smoke Checks (`npx next start -p 3005`)**:
   - `GET /` -> `200`
   - `GET /api/health` -> `200` (`database: "sqlite"` locally or `"postgres"` with `DATABASE_URL`)

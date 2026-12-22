@@ -70,19 +70,22 @@ export async function POST(req: NextRequest) {
     | undefined;
 
   if (callback?.id && callback.data) {
-    if (!isAuthorizedTelegramChat(callback.message?.chat?.id)) {
-      await answerTelegramCallback(callback.id, "Unauthorized Telegram account.");
-      return NextResponse.json({ error: "Unauthorized chat" }, { status: 403 });
-    }
-
     const [action, token] = callback.data.split(":");
     if (!token) {
+      if (!isAuthorizedTelegramChat(callback.message?.chat?.id)) {
+        await answerTelegramCallback(callback.id, "Unauthorized Telegram account.");
+        return NextResponse.json({ error: "Unauthorized chat" }, { status: 403 });
+      }
       await answerTelegramCallback(callback.id, "Invalid approval token.");
       return NextResponse.json({ ok: true });
     }
 
     const approval = await getApprovalByToken(token);
     if (!approval) {
+      if (!isAuthorizedTelegramChat(callback.message?.chat?.id)) {
+        await answerTelegramCallback(callback.id, "Unauthorized Telegram account.");
+        return NextResponse.json({ error: "Unauthorized chat" }, { status: 403 });
+      }
       await answerTelegramCallback(
         callback.id,
         "This approval link is no longer valid."
@@ -90,10 +93,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
-    if (approval.status !== "pending") {
+    const creatorProfile = await getCreatorProfile(approval.creatorId);
+    if (!isAuthorizedTelegramChat(callback.message?.chat?.id, creatorProfile.telegramChatId)) {
+      await answerTelegramCallback(callback.id, "Unauthorized Telegram account.");
+      return NextResponse.json({ error: "Unauthorized chat" }, { status: 403 });
+    }
+
+    if (approval.status !== "pending_approval") {
       await answerTelegramCallback(
         callback.id,
-        `Already ${approval.status}. No duplicate action taken.`
+        `Already ${approval.status.replace(/_/g, " ")}. No duplicate action taken.`
       );
       return NextResponse.json({ ok: true, alreadyProcessed: true });
     }
@@ -116,7 +125,9 @@ export async function POST(req: NextRequest) {
         } else {
           await answerTelegramCallback(callback.id, "Approved and sent.");
           await sendTelegramMessage(
-            `Sent reply to <b>${res.thread.brandName || res.thread.senderName}</b> (${res.thread.senderHandle}).`
+            `Sent reply to <b>${res.thread.brandName || res.thread.senderName}</b> (${res.thread.senderHandle}).`,
+            undefined,
+            creatorProfile.telegramChatId
           );
         }
       } else if (action === "pause") {
@@ -126,7 +137,9 @@ export async function POST(req: NextRequest) {
         });
         await answerTelegramCallback(callback.id, "Assistant paused.");
         await sendTelegramMessage(
-          `Assistant paused for <b>${updated.brandName || updated.senderName}</b>.`
+          `Assistant paused for <b>${updated.brandName || updated.senderName}</b>.`,
+          undefined,
+          creatorProfile.telegramChatId
         );
       } else if (action === "decline") {
         const res = await declineDealThread({
@@ -135,7 +148,9 @@ export async function POST(req: NextRequest) {
         });
         await answerTelegramCallback(callback.id, "Collaboration declined.");
         await sendTelegramMessage(
-          `Declined collaboration with <b>${res.thread.brandName || res.thread.senderName}</b>.`
+          `Declined collaboration with <b>${res.thread.brandName || res.thread.senderName}</b>.`,
+          undefined,
+          creatorProfile.telegramChatId
         );
       }
     } catch (err) {
@@ -158,33 +173,41 @@ export async function POST(req: NextRequest) {
     | undefined;
 
   if (message?.text && message.reply_to_message?.text) {
-    if (!isAuthorizedTelegramChat(message.chat?.id)) {
-      return NextResponse.json({ error: "Unauthorized chat" }, { status: 403 });
-    }
     const match = message.reply_to_message.text.match(
       /\[thread:(thr_[a-zA-Z0-9_-]+)\]/
     );
-    if (match?.[1]) {
-      const threadId = match[1];
-      try {
-        const regen = await regenerateDraftReply({
-          threadId,
-          creatorGuidance: message.text.trim(),
-        });
-        const approval = regen.thread.activeApproval;
-        if (approval) {
-          await sendTelegramApprovalAlert({
-            thread: regen.thread,
-            pendingMessage: regen.draftMessage,
-            approval,
-            profile: await getCreatorProfile(regen.thread.creatorId),
-          });
-        }
-      } catch (err) {
-        await sendTelegramMessage(
-          `Could not update draft: ${err instanceof Error ? err.message : "error"}`
-        );
+    if (!match?.[1]) {
+      if (!isAuthorizedTelegramChat(message.chat?.id)) {
+        return NextResponse.json({ error: "Unauthorized chat" }, { status: 403 });
       }
+      return NextResponse.json({ ok: true });
+    }
+    const threadId = match[1];
+    try {
+      const regen = await regenerateDraftReply({
+        threadId,
+        creatorGuidance: message.text.trim(),
+      });
+      const creatorProfile = await getCreatorProfile(regen.thread.creatorId);
+      if (!isAuthorizedTelegramChat(message.chat?.id, creatorProfile.telegramChatId)) {
+        return NextResponse.json({ error: "Unauthorized chat" }, { status: 403 });
+      }
+      const approval = regen.thread.activeApproval;
+      if (approval) {
+        await sendTelegramApprovalAlert({
+          thread: regen.thread,
+          pendingMessage: regen.draftMessage,
+          approval,
+          profile: creatorProfile,
+        });
+      }
+    } catch (err) {
+      if (!isAuthorizedTelegramChat(message.chat?.id)) {
+        return NextResponse.json({ error: "Unauthorized chat" }, { status: 403 });
+      }
+      await sendTelegramMessage(
+        `Could not update draft: ${err instanceof Error ? err.message : "error"}`
+      );
     }
   }
 

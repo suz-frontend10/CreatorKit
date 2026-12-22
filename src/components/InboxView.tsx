@@ -70,14 +70,31 @@ export function InboxView({
   const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [confirmSendOpen, setConfirmSendOpen] = useState(false);
+  const [visibleThreads, setVisibleThreads] = useState(25);
 
   const pendingDraft = selectedThread?.messages.find(
     (m) => m.status === "pending_approval"
   );
+  const activeApproval = selectedThread?.activeApproval ?? null;
+  const latestApproval = selectedThread?.latestApproval ?? null;
+  const approvalUnavailableReason =
+    pendingDraft && !activeApproval && latestApproval
+      ? latestApproval.status === "expired"
+        ? "This approval expired — click Redraft to create a fresh approval before sending."
+        : latestApproval.status === "superseded" || latestApproval.status === "rejected"
+          ? `Previous approval was ${latestApproval.status} — click Redraft to prepare a fresh reply.`
+          : latestApproval.status === "failed"
+            ? "Previous send failed — review and Redraft before trying again."
+            : null
+      : activeApproval && Date.parse(activeApproval.expiresAt) <= Date.now()
+        ? "This approval expired — click Redraft to create a fresh approval before sending."
+        : null;
 
   useEffect(() => {
     setDraftEdit(pendingDraft?.body ?? "");
     setIsEditingDraft(false);
+    setConfirmSendOpen(false);
     setGuidance("");
     setFeedback(null);
   }, [pendingDraft?.id, pendingDraft?.body, selectedThread?.id]);
@@ -262,7 +279,8 @@ export function InboxView({
                 No conversations match this filter.
               </div>
             ) : (
-              filteredThreads.map((t) => {
+              <>
+                {filteredThreads.slice(0, visibleThreads).map((t) => {
                 const active = selectedThread?.id === t.id;
                 const stage = STAGE_META[t.stage];
                 return (
@@ -318,6 +336,19 @@ export function InboxView({
                   </button>
                 );
               })
+                }
+                {filteredThreads.length > visibleThreads && (
+                  <div className="p-3 text-center">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleThreads((c) => c + 25)}
+                      className="rounded-[6px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-1.5 text-[12px] font-medium text-[#292824] hover:bg-[#EAE4D8]"
+                    >
+                      Load more ({filteredThreads.length - visibleThreads} remaining)
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </section>
@@ -558,11 +589,46 @@ export function InboxView({
                       </div>
                     </div>
 
+                    {approvalUnavailableReason && (
+                      <div
+                        role="alert"
+                        className="rounded-[7px] border border-[#E5C8C9] bg-[#F7E8E8] px-3 py-2 text-[12px] font-medium text-[#822C2F]"
+                      >
+                        {approvalUnavailableReason}
+                      </div>
+                    )}
+
                     {pendingDraft.strategyNotes && (
                       <p className="text-[13px] leading-relaxed text-[#73521D] bg-[#F5EEE2] border border-[#E4D5BC] rounded-[7px] px-3 py-2">
                         {pendingDraft.strategyNotes}
                       </p>
                     )}
+
+                    {selectedThread.pricingSnapshot?.lineItems &&
+                      selectedThread.pricingSnapshot.lineItems.length > 0 && (
+                        <details className="rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED]/60 px-3 py-2 text-[12px]">
+                          <summary className="cursor-pointer font-medium text-[#292824]">
+                            Itemized rate calculation ({selectedThread.pricingSnapshot.lineItems.length} items)
+                          </summary>
+                          <ul className="mt-2 space-y-1 border-t border-[#DED8CD] pt-2 text-[#77736C]">
+                            {selectedThread.pricingSnapshot.lineItems.map((line, i) => (
+                              <li key={i} className="flex justify-between gap-2">
+                                <span>
+                                  {line.quantity > 1 ? `${line.quantity}x ` : ""}
+                                  {line.label}
+                                </span>
+                                <span className="font-medium text-[#292824] tabular-nums">
+                                  {formatMoney(
+                                    line.targetAmount,
+                                    selectedThread.pricingSnapshot?.currency ??
+                                      selectedThread.currency
+                                  )}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
 
                     {isEditingDraft ? (
                       <textarea
@@ -600,15 +666,25 @@ export function InboxView({
                           Redraft
                         </StudioButton>
                       </div>
-                      <div className="flex items-center justify-end pt-1">
+                      <div className="sticky bottom-2 z-10 flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[#DED8CD] bg-[#FFFDF9]/95 p-2 backdrop-blur-sm sm:static sm:border-0 sm:bg-transparent sm:p-0">
                         <StudioButton
-                          onClick={() => handleAction("approve")}
-                          disabled={busy !== null || !draftEdit.trim()}
-                          className="w-full sm:w-auto shrink-0 whitespace-nowrap"
+                          variant="danger"
+                          onClick={() => handleAction("reject_draft")}
+                          disabled={busy !== null}
+                          className="min-h-[44px]"
                         >
-                          <Check className="h-3.5 w-3.5" />
-                          {busy === "approve" ? "Sending..." : "Approve & Send"}
+                          Reject draft
                         </StudioButton>
+                        {!approvalUnavailableReason && (
+                          <StudioButton
+                            onClick={() => setConfirmSendOpen(true)}
+                            disabled={busy !== null || !draftEdit.trim()}
+                            className="w-full sm:w-auto shrink-0 whitespace-nowrap min-h-[44px]"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            {busy === "approve" ? "Sending..." : "Approve & Send"}
+                          </StudioButton>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -651,6 +727,85 @@ export function InboxView({
           </aside>
         )}
       </div>
+
+      {/* Explicit Send Confirmation Dialog */}
+      {confirmSendOpen && selectedThread && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm commercial response"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#292824]/45 sm:items-center sm:p-4"
+          onClick={() => setConfirmSendOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-t-[14px] border border-[#DED8CD] bg-[#FFFDF9] p-5 sm:rounded-[12px] sm:p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="border-b border-[#DED8CD] pb-3">
+              <SectionLabel>Final confirmation</SectionLabel>
+              <h3 className="mt-1 font-editorial text-[22px] text-[#292824]">
+                Confirm message before sending
+              </h3>
+              <p className="mt-1 text-[12px] text-[#77736C]">
+                Recipient: {selectedThread.brandName || selectedThread.senderName} ({selectedThread.senderHandle}) ·{" "}
+                {selectedThread.source === "instagram" && !selectedThread.isDemo
+                  ? "Instagram DM"
+                  : "Demo Sandbox (simulated locally)"}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 rounded-[8px] border border-[#DED8CD] bg-[#F7F4ED] p-3 text-[12px]">
+              <div>
+                <span className="text-[#77736C]">Brand offer</span>
+                <p className="font-medium text-[#292824]">
+                  {formatMoney(selectedThread.proposedBudget, selectedThread.currency)}
+                </p>
+              </div>
+              <div>
+                <span className="text-[#77736C]">Your target quotation</span>
+                <p className="font-medium text-[#843C48]">
+                  {formatMoney(selectedThread.quotedTotal, selectedThread.currency)}
+                </p>
+              </div>
+              <div className="col-span-2">
+                <span className="text-[#77736C]">Scope &amp; Terms</span>
+                <p className="font-medium text-[#292824]">
+                  {selectedThread.deliverables.join(", ") || "Pending qualification"}
+                  {selectedThread.usageRightsRequested ? ` · ${selectedThread.usageRightsRequested}` : ""}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <SectionLabel>Exact outgoing message</SectionLabel>
+              <div className="max-h-40 overflow-y-auto rounded-[8px] border border-[#DED8CD] bg-[#F7F4ED] p-3 text-[13px] leading-relaxed text-[#292824]">
+                {draftEdit}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <StudioButton
+                variant="secondary"
+                onClick={() => setConfirmSendOpen(false)}
+                className="min-h-[44px]"
+              >
+                Cancel
+              </StudioButton>
+              <StudioButton
+                disabled={busy !== null}
+                onClick={async () => {
+                  setConfirmSendOpen(false);
+                  await handleAction("approve");
+                }}
+                className="min-h-[44px]"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Confirm &amp; Send
+              </StudioButton>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Responsive Commercial Details Drawer (< xl) */}
       {mobileDrawerOpen && selectedThread && (

@@ -3,6 +3,7 @@ import {
   addActivityEvent,
   getThread,
   getThreadWithMessages,
+  invalidatePendingApprovals,
   rejectPendingMessagesForThread,
   updateThread,
 } from "@/lib/db";
@@ -56,6 +57,7 @@ export async function POST(
         threadId: id,
         messageId: body.messageId,
         editedBody: body.editedBody,
+        approvedBy: session.email,
       });
       return NextResponse.json(res);
     }
@@ -78,10 +80,11 @@ export async function POST(
     }
 
     if (body.action === "reject_draft") {
+      await invalidatePendingApprovals(id, "rejected");
       await rejectPendingMessagesForThread(id);
       await updateThread(id, { requiresApproval: false });
-      await addActivityEvent(id, "creator", "Dismissed assistant draft");
-      return NextResponse.json({ thread: await getThreadWithMessages(id) });
+      await addActivityEvent(id, "creator", "Rejected assistant draft");
+      return NextResponse.json({ thread: await getThreadWithMessages(id, session.creatorId) });
     }
 
     if (body.action === "decline") {

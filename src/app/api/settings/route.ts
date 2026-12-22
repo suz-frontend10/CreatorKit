@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   deleteRateCardItem,
   getCreatorProfile,
+  getInstagramConnectionForCreator,
   listRateCardItems,
   updateCreatorProfile,
   upsertRateCardItem,
@@ -16,10 +17,11 @@ export async function GET() {
   if (!session) {
     return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
   }
+  const igConn = await getInstagramConnectionForCreator(session.creatorId);
   return NextResponse.json({
     profile: await getCreatorProfile(session.creatorId),
     rateCard: await listRateCardItems(session.creatorId),
-    integrationStatus: getIntegrationStatus(),
+    integrationStatus: getIntegrationStatus(igConn),
   });
 }
 
@@ -68,10 +70,11 @@ export async function PUT(req: NextRequest) {
       await deleteRateCardItem(body.deleteRateItemId, session.creatorId);
     }
 
+    const igConn = await getInstagramConnectionForCreator(session.creatorId);
     return NextResponse.json({
       profile: await getCreatorProfile(session.creatorId),
       rateCard: await listRateCardItems(session.creatorId),
-      integrationStatus: getIntegrationStatus(),
+      integrationStatus: getIntegrationStatus(igConn),
     });
   } catch (error) {
     const message =

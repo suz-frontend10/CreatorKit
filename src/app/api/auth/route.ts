@@ -8,9 +8,11 @@ import {
 } from "@/lib/auth";
 import {
   createCreatorAccount,
+  createIsolatedDemoWorkspace,
   getCreatorAccount,
   getCreatorAccountByEmail,
   getCreatorProfile,
+  resetDemoWorkspace,
   revokeCreatorSessions,
   updateCreatorAccountPassword,
 } from "@/lib/db";
@@ -38,6 +40,7 @@ export async function POST(req: NextRequest) {
         | "login"
         | "register"
         | "demo"
+        | "reset_demo"
         | "logout"
         | "update_password"
         | "revoke_sessions";
@@ -74,12 +77,30 @@ export async function POST(req: NextRequest) {
       return res;
     }
 
+    if (body.action === "reset_demo") {
+      const session = await getValidatedSession();
+      if (!session || !session.isDemoWorkspace) {
+        return NextResponse.json(
+          { error: "Reset is only available inside a demo sandbox." },
+          { status: 403 }
+        );
+      }
+      await resetDemoWorkspace(session.creatorId);
+      return NextResponse.json({ ok: true });
+    }
+
     if (body.action === "update_password") {
       const session = await getValidatedSession();
       if (!session) {
         return NextResponse.json(
           { error: "Please sign in first." },
           { status: 401 }
+        );
+      }
+      if (session.isDemoWorkspace) {
+        return NextResponse.json(
+          { error: "Demo workspace credentials cannot be changed. Create a free account for your own studio." },
+          { status: 403 }
         );
       }
       if (!body.newPassword || body.newPassword.length < 8) {
@@ -185,24 +206,23 @@ export async function POST(req: NextRequest) {
     }
 
     if (body.action === "demo") {
-      const profile = await getCreatorProfile(1);
-      const account = await getCreatorAccount(profile.id);
+      const demo = await createIsolatedDemoWorkspace();
       const token = signSessionToken({
-        creatorId: profile.id,
-        handle: profile.handle,
-        displayName: profile.displayName,
-        email: profile.email,
-        sessionVersion: account.sessionVersion,
+        creatorId: demo.account.id,
+        handle: demo.profile.handle,
+        displayName: demo.profile.displayName,
+        email: demo.account.email,
+        sessionVersion: demo.account.sessionVersion,
         isDemoWorkspace: true,
       });
       const res = NextResponse.json({
         ok: true,
         session: {
-          creatorId: profile.id,
-          handle: profile.handle,
-          displayName: profile.displayName,
-          email: profile.email,
-          sessionVersion: account.sessionVersion,
+          creatorId: demo.account.id,
+          handle: demo.profile.handle,
+          displayName: demo.profile.displayName,
+          email: demo.account.email,
+          sessionVersion: demo.account.sessionVersion,
           isDemoWorkspace: true,
         },
       });

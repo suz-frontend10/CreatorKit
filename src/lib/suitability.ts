@@ -1,3 +1,4 @@
+import { formatDateInTimezone } from "./timezone";
 import type {
   BrandSummary,
   CreatorProfile,
@@ -52,13 +53,13 @@ export function evaluateOpportunitySuitability(input: {
     (t) => t.id !== input.thread.id && !t.archived && t.stage !== "declined"
   );
 
-  // Check active exclusivity on confirmed collaborations
+  // Check active exclusivity on confirmed collaborations using creator timezone
+  const todayInTz = formatDateInTimezone(new Date(), input.profile.timezone);
   const exclusiveDeals = active.filter(
     (t) =>
       t.stage === "agreed" &&
       (t.exclusivityRequested || t.exclusivityCategory) &&
-      (!t.exclusivityEndDate ||
-        t.exclusivityEndDate >= new Date().toISOString().slice(0, 10))
+      (!t.exclusivityEndDate || t.exclusivityEndDate >= todayInTz)
   );
   if (exclusiveDeals.length > 0 && input.extractedDeal.exclusivityRequested) {
     hasConflict = true;
@@ -70,12 +71,22 @@ export function evaluateOpportunitySuitability(input: {
   } else if (exclusiveDeals.length > 0) {
     const overlap = exclusiveDeals.find((d) => {
       const cat = (d.exclusivityCategory || d.exclusivityRequested || "").toLowerCase();
-      return cat && cat.split(/\s+/).some((w) => w.length > 4 && lower.includes(w));
+      const categoryOverlap =
+        Boolean(cat) &&
+        cat.split(/\s+/).some((w) => w.length > 4 && lower.includes(w));
+      const deadlineOverlap =
+        Boolean(input.extractedDeal.confirmedDeadlineDate) &&
+        Boolean(d.exclusivityEndDate) &&
+        (input.extractedDeal.confirmedDeadlineDate ?? "") <=
+          (d.exclusivityEndDate ?? "");
+      return categoryOverlap || deadlineOverlap;
     });
     if (overlap) {
       hasConflict = true;
       reasons.push(
-        `Potential category overlap with active exclusivity for ${overlap.brandName || overlap.senderName}.`
+        `Potential exclusivity overlap with confirmed deal for ${overlap.brandName || overlap.senderName}${
+          overlap.exclusivityEndDate ? ` (active through ${overlap.exclusivityEndDate})` : ""
+        }.`
       );
     }
   }

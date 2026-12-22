@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  getInstagramConnectionForCreator,
   listApprovalsForCreator,
   listOutboundDeliveriesForCreator,
   listThreads,
@@ -18,7 +19,9 @@ export async function GET() {
     threads,
     approvals: await listApprovalsForCreator(session.creatorId),
     deliveries: await listOutboundDeliveriesForCreator(session.creatorId),
-    integrationStatus: getIntegrationStatus(),
+    integrationStatus: getIntegrationStatus(
+      await getInstagramConnectionForCreator(session.creatorId)
+    ),
   });
 }
 

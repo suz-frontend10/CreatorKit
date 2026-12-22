@@ -29,13 +29,14 @@ export async function POST(req: NextRequest) {
       action?: "create" | "draft_followup";
       threadId?: string;
       paymentId?: string;
-      kind?: "deposit" | "partial" | "final" | "full";
+      kind?: "deposit" | "partial" | "final" | "full" | "refund" | "correction";
       amount?: number;
       currency?: string;
       invoiceReference?: string | null;
       dueDate?: string | null;
       status?: "pending" | "paid";
       notes?: string | null;
+      allowOverpayment?: boolean;
     };
 
     if (body.action === "draft_followup") {
@@ -66,6 +67,7 @@ export async function POST(req: NextRequest) {
       dueDate: body.dueDate,
       status: body.status,
       notes: body.notes,
+      allowOverpayment: Boolean(body.allowOverpayment),
     });
 
     return NextResponse.json(
@@ -88,7 +90,7 @@ export async function PATCH(req: NextRequest) {
   try {
     const body = (await req.json()) as {
       id: string;
-      kind?: "deposit" | "partial" | "final" | "full";
+      kind?: "deposit" | "partial" | "final" | "full" | "refund" | "correction";
       amount?: number;
       invoiceReference?: string | null;
       dueDate?: string | null;
@@ -123,6 +125,6 @@ export async function DELETE(req: NextRequest) {
   if (!owned) {
     return NextResponse.json({ error: "Payment record not found." }, { status: 404 });
   }
-  await deletePaymentRecord(id);
+  await deletePaymentRecord(id, session.creatorId);
   return NextResponse.json({ payments: await listPayments(undefined, session.creatorId) });
 }

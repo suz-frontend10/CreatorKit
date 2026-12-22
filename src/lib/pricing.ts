@@ -2,6 +2,7 @@ import type {
   CreatorProfile,
   PricingBreakdown,
   RateCardItem,
+  RoundingRule,
 } from "./types";
 
 const SUPPORTED_CURRENCIES = new Set(["INR", "USD", "EUR", "GBP"]);
@@ -36,8 +37,18 @@ function toMinorUnits(majorAmount: number): number {
   return Math.round(majorAmount * 100);
 }
 
-function toMajorUnits(minorAmount: number): number {
-  return Math.round(minorAmount / 100);
+function toMajorUnits(
+  minorAmount: number,
+  roundingRule: RoundingRule = "nearest_integer"
+): number {
+  const major = minorAmount / 100;
+  if (roundingRule === "round_up_10") {
+    return Math.ceil(major / 10) * 10;
+  }
+  if (roundingRule === "round_down_10") {
+    return Math.floor(major / 10) * 10;
+  }
+  return Math.round(major);
 }
 
 function parseMonthsMultiplier(text: string): number {
@@ -58,6 +69,9 @@ export function calculateDeterministicPricing(params: {
   revisionsRequested?: number | null;
   rushRequested?: boolean;
   rawFootageRequested?: boolean;
+  packageDiscountPercent?: number;
+  roundingRule?: RoundingRule;
+  rateCardVersion?: number;
 }): PricingBreakdown {
   const {
     text,
@@ -67,7 +81,22 @@ export function calculateDeterministicPricing(params: {
     revisionsRequested = null,
     rushRequested = false,
     rawFootageRequested = false,
+    packageDiscountPercent = 0,
+    roundingRule = "nearest_integer",
+    rateCardVersion,
   } = params;
+
+  const warnings: string[] = [];
+  const normalizedCurrency = currency.trim().toUpperCase();
+  if (!SUPPORTED_CURRENCIES.has(normalizedCurrency)) {
+    warnings.push(`Uncommon currency "${normalizedCurrency}" — verify conversion manually.`);
+  }
+  const safeOffer =
+    brandOffer !== null && brandOffer !== undefined
+      ? Number.isFinite(brandOffer) && brandOffer >= 0
+        ? Math.round(brandOffer)
+        : (warnings.push("Negative or invalid brand offer ignored."), null)
+      : null;
 
   const lower = text.toLowerCase();
   const enabled = rateCard.filter((r) => r.enabled);
@@ -233,18 +262,56 @@ export function calculateDeterministicPricing(params: {
     applyAddon(byCode.get("RAW_FOOTAGE"), 1);
   }
 
-  const targetTotal = toMajorUnits(baseTargetMinor + addonTargetMinor);
-  const floorTotal = toMajorUnits(baseFloorMinor + addonFloorMinor);
+  // Flag potential unknown services requested in scope
+  if (/\b(youtube|tiktok|podcast|blog\s*post|event\s*appearance|live\s*stream)\b/i.test(lower)) {
+    warnings.push("Message mentions deliverables outside standard Instagram rate card; verify pricing manually.");
+  }
+
+  // Optional deterministic bundle/package discount (never violates floorTotal)
+  const rawGrossTargetMinor = baseTargetMinor + addonTargetMinor;
+  const rawGrossFloorMinor = baseFloorMinor + addonFloorMinor;
+  const clampedDiscountPct =
+    Number.isFinite(packageDiscountPercent) && packageDiscountPercent > 0
+      ? Math.min(25, Math.max(0, packageDiscountPercent))
+      : 0;
+  let discountMinor = 0;
+  if (clampedDiscountPct > 0 && rawGrossTargetMinor > rawGrossFloorMinor) {
+    const maxSafeDiscountMinor = rawGrossTargetMinor - rawGrossFloorMinor;
+    discountMinor = Math.min(
+      maxSafeDiscountMinor,
+      Math.round((rawGrossTargetMinor * clampedDiscountPct) / 100)
+    );
+    if (discountMinor > 0) {
+      lineItems.push({
+        label: `Bundle package adjustment (-${clampedDiscountPct}%)`,
+        quantity: 1,
+        targetAmount: -toMajorUnits(discountMinor, roundingRule),
+        floorAmount: 0,
+      });
+    }
+  }
+
+  const targetTotal = toMajorUnits(
+    Math.max(rawGrossFloorMinor, rawGrossTargetMinor - discountMinor),
+    roundingRule
+  );
+  const floorTotal = toMajorUnits(rawGrossFloorMinor);
 
   return {
-    currency,
+    currency: normalizedCurrency,
     baseMinor: baseTargetMinor,
     addonMinor: addonTargetMinor,
+    discountMinor,
+    discountAmount: toMajorUnits(discountMinor, roundingRule),
+    roundingRule,
     targetTotal,
     floorTotal,
-    brandOffer,
-    gapFromTarget: brandOffer !== null ? brandOffer - targetTotal : null,
-    gapFromFloor: brandOffer !== null ? brandOffer - floorTotal : null,
+    brandOffer: safeOffer,
+    gapFromTarget: safeOffer !== null ? safeOffer - targetTotal : null,
+    gapFromFloor: safeOffer !== null ? safeOffer - floorTotal : null,
+    rateCardVersion,
+    snapshotAt: new Date().toISOString(),
+    warnings: warnings.length ? warnings : undefined,
     lineItems,
   };
 }

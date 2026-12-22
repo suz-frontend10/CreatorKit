@@ -83,6 +83,10 @@ export const PAYMENT_STATUS_META: Record<
     label: "Not invoiced",
     badgeClass: "bg-[#F7F4ED] text-[#77736C] border-[#DED8CD]",
   },
+  pending: {
+    label: "Pending",
+    badgeClass: "bg-[#F5EEE2] text-[#73521D] border-[#E4D5BC]",
+  },
   awaiting_deposit: {
     label: "Awaiting deposit",
     badgeClass: "bg-[#F5EEE2] text-[#73521D] border-[#E4D5BC]",

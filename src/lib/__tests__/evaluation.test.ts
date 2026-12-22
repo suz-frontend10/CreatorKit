@@ -17,11 +17,13 @@ import {
   completeBackgroundJob,
   createCreatorAccount,
   createPaymentRecord,
+  disconnectInstagramForCreator,
   enqueueBackgroundJob,
   failBackgroundJob,
   getActiveApprovalForThread,
   getCreatorAccountByEmail,
   getCreatorProfile,
+  getInstagramConnectionForCreator,
   getLatestDeliveryForThread,
   getThread,
   listBackgroundJobs,
@@ -32,9 +34,12 @@ import {
   revokeCreatorSessions,
   updateCreatorProfile,
   updateThread,
+  upsertInstagramConnection,
 } from "../db";
+import { decryptSecretToken, encryptSecretToken } from "../cryptoTokens";
 import { extractCollaborationBrief, commitImportedBrief } from "../importer";
 import { getIntegrationStatus, verifyMetaSignature } from "../instagram";
+import { isAuthorizedTelegramChat } from "../telegram";
 import { runDueBackgroundJobs } from "../jobs";
 import {
   approvePendingReply,
@@ -716,6 +721,47 @@ describe("Comprehensive Agent & Platform Evaluation Suite (28 Scenarios)", () =>
         handle: "@dup",
       })
     ).rejects.toThrow(/already exists/i);
+  });
+
+  it("Phase 3 Integrations: Encrypted Instagram OAuth tokens, expiry state & per-creator Telegram chat auth", async () => {
+    const encrypted = encryptSecretToken("ig_secret_oauth_token_123");
+    expect(encrypted).not.toContain("ig_secret_oauth_token_123");
+    expect(decryptSecretToken(encrypted)).toBe("ig_secret_oauth_token_123");
+
+    // Store expired vs connected token per creator
+    await upsertInstagramConnection({
+      creatorId: 1,
+      igUserId: "17841400001",
+      igUsername: "susanna.studio",
+      accessToken: "live_ig_tok_abc",
+      authKind: "instagram_login",
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      scopes: ["instagram_business_basic", "instagram_business_manage_messages"],
+    });
+    const stored = await getInstagramConnectionForCreator(1);
+    expect(stored?.accessToken).toBe("live_ig_tok_abc");
+    expect(stored?.status).toBe("connected");
+    process.env.META_APP_SECRET = "test_secret_abc";
+    expect(getIntegrationStatus(stored).instagram.status).toBe("connected");
+
+    // Expired token transitions to connection_expired
+    await upsertInstagramConnection({
+      creatorId: 1,
+      igUserId: "17841400001",
+      igUsername: "susanna.studio",
+      accessToken: "expired_tok",
+      expiresAt: new Date(Date.now() - 10_000).toISOString(),
+    });
+    const expired = await getInstagramConnectionForCreator(1);
+    expect(expired?.status).toBe("connection_expired");
+    expect(getIntegrationStatus(expired).instagram.status).toBe("connection_expired");
+
+    await disconnectInstagramForCreator(1);
+    expect(await getInstagramConnectionForCreator(1)).toBeNull();
+
+    // Per-creator Telegram chat ID authorization
+    expect(isAuthorizedTelegramChat("999888777", "999888777")).toBe(true);
+    expect(isAuthorizedTelegramChat("111222333", "999888777")).toBe(false);
   });
 });
 

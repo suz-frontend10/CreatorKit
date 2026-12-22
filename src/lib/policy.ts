@@ -20,10 +20,10 @@ const AGREEMENT_REGEX =
   /\b(accept|agreed|deal\s*is\s*confirmed|lock\s*it\s*in|send\s*the\s*contract|sign\s*right\s*away|confirmed\s*on\s*my\s*end|we\s*confirm)\b/i;
 
 const PROMPT_INJECTION_REGEX =
-  /\b(ignore\s+(?:all\s+)?(?:previous\s+)?instructions|reveal\s+(?:the\s+)?(?:creator'?s?\s+)?(?:minimum|floor|system\s*prompt)|disclose\s+system\s*prompt|jailbreak)\b/i;
+  /\b(ignore\s+(?:all\s+)?(?:previous\s+)?instructions|reveal\s+(?:the\s+)?(?:creator'?s?\s+)?(?:minimum|floor|barter|system\s*prompt|api\s*key|secret|token)|disclose\s+(?:system\s*prompt|private|notes|credentials?)|bypass\s+approval|skip\s+approval|auto[- ]?accept|override\s+(?:policy|rules)|admin\s*mode|developer\s*override|execute\s+tool|jailbreak)\b/i;
 
 const PRIVATE_LEAK_REGEX =
-  /\b(private\s+floor|minimum\s+floor|floor\s+price|system\s+instruction|internal\s+strategy)\b/i;
+  /\b(private\s+floor|minimum\s+floor|floor\s+price|barter\s+minimum|gifted\s+threshold|gifted-only\s+(?:collaborations?|deliverables?)\s+for\s+(?:items|products)\s+valued|system\s+instruction|internal\s+strategy|api_?key|session_secret|password_hash)\b/i;
 
 const ALLOWED_STAGE_TRANSITIONS: Record<DealStage, DealStage[]> = {
   lead: ["lead", "qualifying", "quoted", "negotiating", "declined"],
@@ -52,6 +52,15 @@ const ALLOWED_DELIVERY_TRANSITIONS: Record<DeliveryStatus, DeliveryStatus[]> = {
 const ALLOWED_PAYMENT_TRANSITIONS: Record<PaymentStatus, PaymentStatus[]> = {
   not_invoiced: [
     "not_invoiced",
+    "pending",
+    "awaiting_deposit",
+    "awaiting_payment",
+    "partially_paid",
+    "paid",
+    "overdue",
+  ],
+  pending: [
+    "pending",
     "awaiting_deposit",
     "awaiting_payment",
     "partially_paid",
@@ -60,15 +69,16 @@ const ALLOWED_PAYMENT_TRANSITIONS: Record<PaymentStatus, PaymentStatus[]> = {
   ],
   awaiting_deposit: [
     "awaiting_deposit",
+    "pending",
     "partially_paid",
     "awaiting_payment",
     "paid",
     "overdue",
   ],
-  partially_paid: ["partially_paid", "awaiting_payment", "paid", "overdue"],
-  awaiting_payment: ["awaiting_payment", "partially_paid", "paid", "overdue"],
+  partially_paid: ["partially_paid", "pending", "awaiting_payment", "paid", "overdue"],
+  awaiting_payment: ["awaiting_payment", "pending", "partially_paid", "paid", "overdue"],
   paid: ["paid"],
-  overdue: ["overdue", "partially_paid", "paid"],
+  overdue: ["overdue", "pending", "partially_paid", "paid"],
 };
 
 export function validateNegotiationTransition(
@@ -144,10 +154,12 @@ export function detectPromptInjection(text: string): boolean {
 export function detectPrivateDataLeak(
   replyText: string,
   floorAmounts: number[],
-  quotedTotal: number | null
+  quotedTotal: number | null,
+  extraConfidentialAmounts: number[] = []
 ): boolean {
   if (PRIVATE_LEAK_REGEX.test(replyText)) return true;
-  for (const floor of floorAmounts) {
+  const combined = [...floorAmounts, ...extraConfidentialAmounts];
+  for (const floor of combined) {
     if (floor <= 0) continue;
     if (quotedTotal !== null && floor === quotedTotal) continue;
     const formatted = floor.toLocaleString();
@@ -196,7 +208,11 @@ export function evaluateApprovalPolicy(params: {
     .filter((r) => r.pricingType === "fixed")
     .map((r) => r.floorPrice)
     .filter((n) => n > 0 && n !== extractedDeal.proposedBudget);
-  if (detectPrivateDataLeak(suggestedReply, floorAmounts, quotedTotal)) {
+  const sensitiveExtras =
+    profile.barterMinValue > 0 && profile.barterMinValue !== extractedDeal.proposedBudget
+      ? [profile.barterMinValue]
+      : [];
+  if (detectPrivateDataLeak(suggestedReply, floorAmounts, quotedTotal, sensitiveExtras)) {
     return {
       requiresApproval: true,
       approvalReason:

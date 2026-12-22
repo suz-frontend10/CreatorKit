@@ -22,16 +22,18 @@ CreatorKit is designed as a **modular monolith** using Next.js 15 App Router API
 
 | Table | Responsibility |
 | --- | --- |
-| `creator_accounts` | Login credentials (`email`, `password_hash`) and `session_version` revocation counter |
-| `creator_profile` | Handle, niche metrics, currency, timezone, language, custom prompt, `automation_mode`, `global_ai_paused`, `onboarding_completed`, `quiet_hours_*`, `availability_json`, `rate_card_version` |
+| `creator_accounts` | Login credentials (`email`, `password_hash`), `is_demo_account` sandbox isolation flag, and `session_version` revocation counter |
+| `creator_profile` | Handle, niche metrics, currency, timezone, language, custom prompt, `automation_mode`, `global_ai_paused`, `telegram_chat_id`, `quiet_hours_*`, `availability_json`, `rate_card_version` |
+| `instagram_connections` | Per-creator AES-256-GCM encrypted Instagram OAuth access tokens, `auth_kind`, `expires_at`, scopes, and token status (`connected` / `connection_expired` / `permission_restricted`) |
 | `rate_card_items` | Deliverable and add-on rates (`fixed` or `percent`) with separated `target_price` and confidential `floor_price` |
-| `brands` | Persistent relationship memory keyed by handle/name and `creator_id` |
-| `threads` | Collaboration lifecycle (`stage`, `delivery_status`, `payment_status`), extracted terms, usage/exclusivity end dates, categorical `suitability_json`, `deal_revision`, `ai_paused`, `is_demo` |
+| `brands` | Persistent relationship memory keyed by handle/name and `creator_id` with duplicate merge support |
+| `threads` | Collaboration lifecycle (`stage`, `delivery_status`, `payment_status`), extracted terms, `pricing_snapshot_json`, usage/exclusivity end dates, categorical `suitability_json`, `deal_revision`, `ai_paused`, `is_demo` |
 | `messages` | Chronological correspondence (`brand`, `ai_auto`, `ai_approved`, `creator`), statuses, strategy notes, and `external_message_id` |
-| `approvals` | Single-use expiring (`72h`) approval tokens SHA-256 bound to `message_hash`, `deal_revision`, `rate_card_version`, and `creator_id` |
+| `approvals` | Single-use expiring (`72h`) approval tokens SHA-256 bound to `message_hash`, `deal_revision`, `rate_card_version`, commercial snapshots, and explicit lifecycle (`draft` -> `pending_approval` -> `approved` / `sending` / `sent` / `failed` / `rejected` / `expired` / `superseded`) |
 | `outbound_deliveries` | Transactional outbox (`approved` -> `sending` -> `sent` / `failed` / `delivery_uncertain`) with unique `idempotency_key` and `external_message_id` for `is_echo` disambiguation |
-| `deal_tasks` | Calendar milestones & idempotent checklists with contractual deadline flags (`is_contractual`) |
-| `payments` | Creator-recorded settlement entries (`deposit`, `partial`, `final`, `full`) with duplicate guard and auto-synced `threads.payment_status` |
+| `deal_tasks` | Calendar milestones & idempotent checklists with contractual deadline flags (`is_contractual`) and timezone-aware conflict detection |
+| `payments` | Creator-recorded settlement entries (`deposit`, `partial`, `final`, `full`, `refund`, `correction`), overpayment guards, printable invoices, and auto-synced `threads.payment_status` |
+| `audit_logs` | Commercial audit log tracking approvals, stage confirmations, payment mutations, task rescheduling, brand merges, and OAuth state transitions |
 | `notifications` & `background_jobs` | Deduplicated notifications (`dedupe_key`) and durable SQL job queue with exponential backoff (`deadline_check`, `overdue_payment_check`, `rights_expiry_check`, `unanswered_followup_prep`, `weekly_digest`) |
 | `ai_usage_logs` & `processed_webhooks` | Daily Gemini/fallback usage counters and webhook replay deduplication |
 
@@ -43,7 +45,7 @@ Keeping negotiation, content production, and payment tracking independent preven
 
 - **Negotiation (`DealStage`)**: `lead` -> `qualifying` -> `quoted` -> `negotiating` -> `agreed` | `declined` (never skips confirmation to `agreed`).
 - **Delivery (`DeliveryStatus`)**: `not_started` -> `in_progress` -> `draft_submitted` -> `revision_requested` -> `approved` -> `published` -> `completed`.
-- **Payment (`PaymentStatus`)**: `not_invoiced` -> `awaiting_deposit` -> `partially_paid` -> `awaiting_payment` -> `paid` | `overdue` (`syncThreadPaymentStatus` keeps partial deposits at `partially_paid` whenever `agreedTotal > paidSum`).
+- **Payment (`PaymentStatus`)**: `not_invoiced` -> `pending` -> `awaiting_deposit` -> `partially_paid` -> `awaiting_payment` -> `paid` | `overdue` (`syncThreadPaymentStatus` keeps partial deposits at `partially_paid` whenever `agreedTotal > paidSum` and enforces overpayment checks unless explicitly overridden).
 
 ---
 

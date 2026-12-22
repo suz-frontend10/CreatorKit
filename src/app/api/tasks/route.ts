@@ -123,6 +123,6 @@ export async function DELETE(req: NextRequest) {
   if (!owned) {
     return NextResponse.json({ error: "Task not found." }, { status: 404 });
   }
-  await deleteDealTask(id);
+  await deleteDealTask(id, session.creatorId);
   return NextResponse.json({ tasks: await listDealTasks(undefined, session.creatorId) });
 }

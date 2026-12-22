@@ -6,18 +6,29 @@ import type {
   Thread,
 } from "./types";
 
-function getTelegramConfig(): { botToken: string; chatId: string } | null {
+function getTelegramConfig(overrideChatId?: string | null): {
+  botToken: string;
+  chatId: string;
+} | null {
   const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  const chatId =
+    overrideChatId?.trim() || process.env.TELEGRAM_CHAT_ID?.trim();
   if (!botToken || !chatId) return null;
   return { botToken, chatId };
 }
 
-export function isAuthorizedTelegramChat(incomingChatId: unknown): boolean {
-  const cfg = getTelegramConfig();
-  if (!cfg) return false;
+export function isAuthorizedTelegramChat(
+  incomingChatId: unknown,
+  creatorChatId?: string | null
+): boolean {
   if (incomingChatId === undefined || incomingChatId === null) return false;
-  return String(incomingChatId).trim() === cfg.chatId;
+  const incoming = String(incomingChatId).trim();
+  if (!incoming) return false;
+  const creatorChat = creatorChatId?.trim();
+  const envChat = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (creatorChat && incoming === creatorChat) return true;
+  if (envChat && incoming === envChat) return true;
+  return false;
 }
 
 function escapeHtml(value: string): string {
@@ -29,9 +40,10 @@ function escapeHtml(value: string): string {
 
 export async function sendTelegramMessage(
   htmlText: string,
-  replyMarkup?: Record<string, unknown>
+  replyMarkup?: Record<string, unknown>,
+  overrideChatId?: string | null
 ): Promise<{ sent: boolean; messageId?: number; error?: string }> {
-  const cfg = getTelegramConfig();
+  const cfg = getTelegramConfig(overrideChatId);
   if (!cfg) {
     return { sent: false, error: "Telegram is not configured." };
   }
@@ -101,14 +113,22 @@ export async function sendTelegramApprovalAlert(params: {
     thread.quotedTotal !== null
       ? `${sym}${thread.quotedTotal.toLocaleString()}`
       : "—";
-  const floorText =
-    thread.floorTotal !== null
-      ? `${sym}${thread.floorTotal.toLocaleString()}`
-      : "—";
 
   const pricingLine = profile.sharePricingInTelegram
-    ? `<b>Offer:</b> ${escapeHtml(offerText)} | <b>Target Quote:</b> ${escapeHtml(quoteText)} | <b>Private Floor:</b> ${escapeHtml(floorText)}`
-    : `<b>Pricing details:</b> Hidden in Telegram (open CreatorKit to review)`;
+    ? `<b>Offer:</b> ${escapeHtml(offerText)} | <b>Target Quote:</b> ${escapeHtml(quoteText)} (private floor hidden in CreatorKit)`
+    : `<b>Commercial pricing:</b> Hidden from Telegram alerts (open CreatorKit to review)`;
+
+  const expiresFormatted = (() => {
+    try {
+      return new Date(approval.expiresAt).toLocaleString("en-IN", {
+        timeZone: profile.timezone || "Asia/Kolkata",
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+    } catch {
+      return approval.expiresAt;
+    }
+  })();
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
 
@@ -121,6 +141,7 @@ export async function sendTelegramApprovalAlert(params: {
     pendingMessage.approvalReason
       ? `<b>Reason:</b> ${escapeHtml(pendingMessage.approvalReason)}`
       : null,
+    `<b>Approval expires:</b> ${escapeHtml(expiresFormatted)}`,
     "",
     `<b>Suggested Response:</b>`,
     `<i>${escapeHtml(pendingMessage.body)}</i>`,
@@ -156,9 +177,13 @@ export async function sendTelegramApprovalAlert(params: {
     });
   }
 
-  return sendTelegramMessage(text, {
-    inline_keyboard: keyboardRows,
-  });
+  return sendTelegramMessage(
+    text,
+    {
+      inline_keyboard: keyboardRows,
+    },
+    profile.telegramChatId
+  );
 }
 
 export async function sendTelegramDeadlineReminders(

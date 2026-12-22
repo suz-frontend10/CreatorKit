@@ -12,15 +12,33 @@ import {
 import {
   closeDb,
   consumeApprovalRecord,
+  createIsolatedDemoWorkspace,
   createPaymentRecord,
+  deleteDealTask,
+  deletePaymentRecord,
   ensureDefaultChecklistForThread,
   getActiveApprovalForThread,
   getCreatorProfile,
+  getThreadWithMessages,
+  invalidatePendingApprovals,
+  listActivityEvents,
+  listAuditLogsForCreator,
+  listBrandSummaries,
   listDealTasks,
   listPayments,
   listRateCardItems,
+  listThreads,
+  mergeBrands,
+  resetDemoWorkspace,
+  updateDealTask,
   updateThread,
 } from "../db";
+import { commitImportedBrief, extractCollaborationBrief } from "../importer";
+import {
+  addDaysIso,
+  detectCalendarConflicts,
+  formatDateInTimezone,
+} from "../timezone";
 import {
   parseInstagramWebhookEvents,
   verifyMetaSignature,
@@ -408,5 +426,196 @@ describe("Agent Verification Scenarios (Section 34: A through L)", () => {
       creatorGuidance: "Counter at ₹23,000",
     });
     expect(regen.draftMessage.body).toContain("23,000");
+  });
+
+  it("Phase 1 Safety: Gifted replies hide private barter threshold & expired/superseded approvals block API execution", async () => {
+    const gifted = await handleInboundDm({
+      igSenderId: "ig_p1_gifted",
+      senderHandle: "@matcha.p1",
+      senderName: "MatchaCo",
+      text: "Can we send a ₹2,000 hamper in exchange for 1 Reel?",
+      source: "simulator",
+    });
+    expect(gifted.outboundMessage?.body).not.toContain("10,000");
+
+    // Superseding approval blocks approvePendingReply even if called directly via API
+    await invalidatePendingApprovals(gifted.thread.id, "superseded");
+    const refreshed = await getThreadWithMessages(gifted.thread.id);
+    expect(refreshed?.activeApproval).toBeNull();
+    expect(refreshed?.latestApproval?.status).toBe("superseded");
+    await expect(
+      approvePendingReply({ threadId: gifted.thread.id })
+    ).rejects.toThrow(/superseded/i);
+  });
+
+  it("Phase 1 Isolation & Validation: Demo sandbox is isolated, package discount respects floor, overpayment/cross-delete blocked", async () => {
+    const demo = await createIsolatedDemoWorkspace();
+    expect(demo.profile.isDemoAccount).toBe(true);
+    expect(demo.account.id).toBeGreaterThan(1);
+    expect((await listThreads(demo.account.id)).length).toBeGreaterThan(0);
+
+    // Real creator's private inbox stays untouched when demo resets
+    const beforeReal = (await listThreads(1)).length;
+    await resetDemoWorkspace(demo.account.id);
+    expect((await listThreads(1)).length).toBe(beforeReal);
+
+    // Package discount clamps safely so targetTotal >= floorTotal
+    const rates = await listRateCardItems(1);
+    const discounted = calculateDeterministicPricing({
+      text: "1 Instagram Reel + 1 Story Set",
+      rateCard: rates,
+      currency: "INR",
+      packageDiscountPercent: 50,
+    });
+    expect(discounted.targetTotal).toBeGreaterThanOrEqual(discounted.floorTotal);
+    expect(discounted.discountAmount).toBeGreaterThan(0);
+
+    // Payment overpayment guard & cross-creator delete safety
+    const deal = await handleInboundDm({
+      igSenderId: "ig_p1_pay",
+      senderHandle: "@paycheck",
+      senderName: "PayCheck",
+      text: "1 Reel for ₹25,000",
+      source: "simulator",
+    });
+    const confirmed = await confirmDealAgreement({
+      threadId: deal.thread.id,
+      agreedTotal: 25000,
+    });
+    await createPaymentRecord({
+      threadId: confirmed.id,
+      kind: "deposit",
+      amount: 15000,
+      status: "paid",
+    });
+    await expect(
+      createPaymentRecord({
+        threadId: confirmed.id,
+        kind: "final",
+        amount: 15000,
+      })
+    ).rejects.toThrow(/exceeding the agreed fee/i);
+
+    const tasks = await listDealTasks(confirmed.id, 1);
+    const pays = await listPayments(confirmed.id, 1);
+    // Attempting delete with another creatorId (demo.account.id) must not delete creator 1's rows
+    await deleteDealTask(tasks[0].id, demo.account.id);
+    await deletePaymentRecord(pays[0].id, demo.account.id);
+    expect((await listDealTasks(confirmed.id, 1)).length).toBe(tasks.length);
+    expect((await listPayments(confirmed.id, 1)).length).toBe(pays.length);
+  });
+
+  it("Phase 2 Timezone, Conflicts & Reschedule Audit: detects overlapping deadlines/exclusivity and logs rescheduling", async () => {
+    const todayIso = formatDateInTimezone(new Date(), "Asia/Kolkata");
+    expect(todayIso).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const nextWeekIso = addDaysIso(todayIso, 7);
+    expect(nextWeekIso > todayIso).toBe(true);
+
+    // Confirm deal 1 with skincare exclusivity and a post_live task on a date
+    const d1 = await handleInboundDm({
+      igSenderId: "ig_p2_d1",
+      senderHandle: "@brandalpha",
+      senderName: "BrandAlpha",
+      text: "1 Reel for ₹35,000 with 60 days skincare category exclusivity.",
+      source: "simulator",
+    });
+    const agreed1 = await confirmDealAgreement({
+      threadId: d1.thread.id,
+      agreedTotal: 35000,
+      confirmedPostDate: addDaysIso(todayIso, 5),
+    });
+    await updateThread(agreed1.id, {
+      exclusivityCategory: "skincare",
+      exclusivityEndDate: addDaysIso(todayIso, 60),
+    });
+
+    // Competing brand 2 discussing skincare while brand 1 exclusivity is active
+    const d2 = await handleInboundDm({
+      igSenderId: "ig_p2_d2",
+      senderHandle: "@brandbeta",
+      senderName: "BrandBeta",
+      text: "Hi! Skincare serum launch Reel for ₹30,000, post on same day.",
+      source: "simulator",
+    });
+    await ensureDefaultChecklistForThread(d2.thread.id);
+    const d2Tasks = await listDealTasks(d2.thread.id, 1);
+    if (d2Tasks[0]) {
+      await updateDealTask(
+        d2Tasks[0].id,
+        { dueDate: addDaysIso(todayIso, 5), category: "post_live" },
+        1
+      );
+      await updateDealTask(
+        d2Tasks[0].id,
+        { dueDate: addDaysIso(todayIso, 6) },
+        1
+      );
+      const events = await listActivityEvents(d2.thread.id);
+      expect(events.some((e) => e.summary.includes("Rescheduled"))).toBe(true);
+      const audits = await listAuditLogsForCreator(1, d2.thread.id, 30);
+      expect(audits.some((a) => a.action === "task_rescheduled")).toBe(true);
+    }
+
+    const allTasks = await listDealTasks(undefined, 1);
+    const allThreads = await listThreads(1);
+    const conflicts = detectCalendarConflicts(allTasks, allThreads, todayIso);
+    expect(
+      conflicts.some((c) => c.kind === "exclusivity_overlap")
+    ).toBe(true);
+
+    // Put both on same day to trigger deadline_overlap
+    if (d2Tasks[0]) {
+      await updateDealTask(
+        d2Tasks[0].id,
+        { dueDate: addDaysIso(todayIso, 5), isContractual: true },
+        1
+      );
+      const refreshedTasks = await listDealTasks(undefined, 1);
+      const refreshedConflicts = detectCalendarConflicts(
+        refreshedTasks,
+        allThreads,
+        todayIso
+      );
+      expect(
+        refreshedConflicts.some((c) => c.kind === "deadline_overlap")
+      ).toBe(true);
+    }
+  });
+
+  it("Phase 4 Importer Provenance, Duplicate Brief Detection & Brand Merge: avoids silent agreement and merges brand records safely", async () => {
+    const rawBrief =
+      "From: brand@velvetcare.in\nBrand: VelvetCare\nHi! Looking for 1 Reel + Story Set for ₹40,000. Organic posting next month.";
+    const p1 = await extractCollaborationBrief(rawBrief, 1);
+    expect(p1.provenance.brandName).toBe("brand_stated");
+    expect(p1.provenance.proposedBudget).toBe("brand_stated");
+    expect(p1.provenance.usageRights).toBe("brand_stated");
+    expect(p1.provenance.exclusivity).toBe("missing");
+    expect(p1.duplicateMatch).toBeNull();
+    expect(p1.clarifyingQuestions.length).toBeGreaterThan(0);
+
+    const committed = await commitImportedBrief({ creatorId: 1, preview: p1 });
+    expect(committed.stage).toBe("quoted"); // Never jumps to agreed
+
+    const p2 = await extractCollaborationBrief(rawBrief, 1);
+    expect(p2.duplicateMatch?.threadId).toBe(committed.id);
+
+    // Ensure duplicate brand records can be merged safely for a creator
+    const secondBrand = await commitImportedBrief({
+      creatorId: 1,
+      preview: await extractCollaborationBrief(
+        "From: ops@velvetcare.in\nBrand: VelvetCare\nNew Q3 brief for 1 Reel.",
+        1
+      ),
+    });
+    expect(secondBrand.id).not.toBe(committed.id);
+    const brands = await listBrandSummaries(1);
+    if (brands.length >= 2) {
+      const merged = await mergeBrands({
+        creatorId: 1,
+        sourceBrandId: brands[brands.length - 1].id,
+        targetBrandId: brands[0].id,
+      });
+      expect(merged.id).toBe(brands[0].id);
+    }
   });
 });

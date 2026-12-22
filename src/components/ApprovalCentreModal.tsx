@@ -96,8 +96,20 @@ export function ApprovalCentreModal({
           <div className="divide-y divide-[#DED8CD]">
             {pendingThreads.map((t) => {
               const apr = latestApprovalByThread.get(t.id);
-              const isExpired =
-                apr && (apr.status === "expired" || Date.parse(apr.expiresAt) <= Date.now());
+              const isExpired = Boolean(
+                apr &&
+                  (apr.status === "expired" ||
+                    apr.status === "superseded" ||
+                    apr.status === "rejected" ||
+                    apr.status === "failed" ||
+                    Date.parse(apr.expiresAt) <= Date.now())
+              );
+              const statusLabel =
+                apr?.status === "superseded"
+                  ? "Superseded — redraft needed"
+                  : apr?.status === "failed"
+                    ? "Send failed — review draft"
+                    : "Expired — redraft needed";
               return (
                 <div key={t.id} className="py-4 first:pt-1 space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -123,7 +135,7 @@ export function ApprovalCentreModal({
                       {isExpired ? (
                         <span className="inline-flex items-center gap-1 rounded-[5px] border border-[#E5C8C9] bg-[#F7E8E8] px-2 py-0.5 text-[11px] font-medium text-[#822C2F]">
                           <AlertTriangle className="h-3 w-3" />
-                          Expired — redraft needed
+                          {statusLabel}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-[5px] border border-[#D8BEC3] bg-[#EADADD] px-2 py-0.5 text-[11px] font-medium text-[#6B303A]">
@@ -165,7 +177,7 @@ export function ApprovalCentreModal({
                         onOpenInboxThread(t.id);
                       }}
                     >
-                      Review &amp; edit draft
+                      {isExpired ? "Open Inbox to redraft" : "Review & edit draft"}
                       <ExternalLink className="h-3.5 w-3.5" />
                     </StudioButton>
                     <StudioButton

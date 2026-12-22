@@ -16,13 +16,13 @@ CreatorKit combines **deterministic financial guardrails** with a **bounded hybr
 
 | Workspace | Capabilities | Source |
 | --- | --- | --- |
-| **Today** | Daily business journal, agreed/received/outstanding balance snapshot, global AI pause/resume toggle, prioritized *On your desk* list, and weekly agenda | [`OverviewView.tsx`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/components/OverviewView.tsx) |
-| **Inbox & Approval Centre** | Brand correspondence workspace, editable drafts, confidential minimum isolation, suitability fit panel, manual inquiry entry, brief/email import, and unified Approval Queue | [`InboxView.tsx`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/components/InboxView.tsx), [`ApprovalCentreModal.tsx`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/components/ApprovalCentreModal.tsx) |
-| **Deals & Dossiers** | Separate **Negotiation** (`Lead -> Qualifying -> Quoted -> Negotiating -> Agreed -> Declined`), **Delivery**, and **Payment** lifecycles with explicit transition guards | [`PipelineView.tsx`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/components/PipelineView.tsx), [`DealDetailView.tsx`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/components/DealDetailView.tsx) |
-| **Calendar & Contextual Checklists** | Monthly grid & mobile agenda synced from confirmed deal terms and idempotent checklists (never inventing missing dates) | [`CalendarView.tsx`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/components/CalendarView.tsx) |
-| **Payments Ledger** | Creator-recorded deposits, partial/final settlements, duplicate payment prevention, inline entry corrections, overdue alerts, and approval-gated follow-up drafts | [`PaymentsView.tsx`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/components/PaymentsView.tsx) |
-| **Rate Card Studio** | Deliverable & percentage/fixed add-on rates (INR default, configurable currencies), plus a stripped public card API (`/api/rate-card/public`) | [`RateCardView.tsx`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/components/RateCardView.tsx) |
-| **Brand Relationships** | Collaboration history memory surfacing past agreed rates, deliverables, settlement history, and notes | [`BrandsView.tsx`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/components/BrandsView.tsx) |
+| **Today** | Daily business journal, agreed/received/outstanding balance snapshot, global AI pause/resume toggle, prioritized *On your desk* alerts, and strictly 7-day timezone-aware agenda | [`OverviewView.tsx`](src/components/OverviewView.tsx) |
+| **Inbox & Approval Centre** | Brand correspondence workspace, editable drafts, explicit send confirmation, confidential minimum & barter threshold isolation, suitability fit panel, brief/email import with duplicate/provenance detection, and unified Approval Queue | [`InboxView.tsx`](src/components/InboxView.tsx), [`ApprovalCentreModal.tsx`](src/components/ApprovalCentreModal.tsx) |
+| **Deals & Dossiers** | Separate **Negotiation** (`Lead -> Qualifying -> Quoted -> Negotiating -> Agreed -> Declined`), **Delivery**, and **Payment** lifecycles with explicit transition guards and commercial audit trail | [`PipelineView.tsx`](src/components/PipelineView.tsx), [`DealDetailView.tsx`](src/components/DealDetailView.tsx) |
+| **Calendar & Contextual Checklists** | Monthly grid & mobile agenda synced from confirmed deal terms, timezone-aware deadline/exclusivity conflict alerts, and audited task rescheduling | [`CalendarView.tsx`](src/components/CalendarView.tsx), [`timezone.ts`](src/lib/timezone.ts) |
+| **Payments Ledger** | Creator-recorded deposits, partial/final settlements, refunds/adjustments, overpayment guards, printable PDF invoice generator, overdue alerts, and approval-gated follow-up drafts | [`PaymentsView.tsx`](src/components/PaymentsView.tsx) |
+| **Rate Card Studio** | Deliverable & percentage/fixed add-on rates (INR default, configurable currencies), configurable package discounts (floor-clamped) & rounding rules, plus creator-scoped public rate card API (`/api/rate-card/public?handle=...`) | [`RateCardView.tsx`](src/components/RateCardView.tsx) |
+| **Brand Relationships** | Collaboration history memory surfacing past agreed rates, deliverables, settlement history, duplicate merge support, and notes | [`BrandsView.tsx`](src/components/BrandsView.tsx) |
 
 ---
 
@@ -56,31 +56,31 @@ flowchart LR
   Jobs --> DB
 ```
 
-### How the Hybrid Agent Works ([`agent.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/agent.ts))
+### How the Hybrid Agent Works ([`agent.ts`](src/lib/agent.ts))
 
 1. Untrusted brand DM text is wrapped in `<untrusted_brand_message>` delimiters and screened for prompt injection.
-2. When `GEMINI_API_KEY` is configured and daily usage (`ai_usage_logs`) is under limit (`200/day`), Gemini runs a bounded read-only tool-calling loop (`MAX_TOOL_ROUNDS = 4`, `12s` timeout) using [`agentTools.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/agentTools.ts), then outputs structured JSON. When `GEMINI_API_KEY` is absent or requests time out, the deterministic fallback engine takes over seamlessly without dropping business state.
-3. [`pricing.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/pricing.ts) computes target and minimum package totals in deterministic integer units. Private floor rates are withheld from LLM tool outputs (`evaluate_offer_against_rate_card` returns categorical comparisons such as `below_floor`).
-4. [`policy.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/policy.ts) requires explicit single-use creator approval for every message mentioning rates, budgets, discounts, barter, paid usage, exclusivity, contracts, ambiguous terms, or deal acceptance, and prevents AI from transitioning directly to `agreed`.
+2. When `GEMINI_API_KEY` is configured and daily usage (`ai_usage_logs`) is under limit (`GEMINI_DAILY_LIMIT`, default `200/day`), Gemini runs a bounded read-only tool-calling loop (`MAX_TOOL_ROUNDS = 4`, configurable timeout & transient retry) using [`agentTools.ts`](src/lib/agentTools.ts), then outputs structured JSON. When `GEMINI_API_KEY` is absent or requests time out, the deterministic fallback engine takes over seamlessly without dropping business state.
+3. [`pricing.ts`](src/lib/pricing.ts) computes target and minimum package totals in deterministic integer minor units. Private floor rates and gifted barter thresholds are withheld from LLM prompts, LLM tool outputs, and outgoing brand drafts.
+4. [`policy.ts`](src/lib/policy.ts) enforces an explicit approval lifecycle (`draft` -> `pending_approval` -> `approved` / `sending` / `sent` / `failed` / `rejected` / `expired` / `superseded`) bound to message content hash, offer version, and rate-card version.
 
 ---
 
 ## Design Patterns Implemented
 
-- **Adapter**: External HTTP transports isolated in [`instagram.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/instagram.ts), [`telegram.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/telegram.ts), and Gemini SDK integration in [`agent.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/agent.ts).
+- **Adapter**: External HTTP transports & OAuth isolated in [`instagram.ts`](src/lib/instagram.ts), [`telegram.ts`](src/lib/telegram.ts), [`cryptoTokens.ts`](src/lib/cryptoTokens.ts), and Gemini SDK integration in [`agent.ts`](src/lib/agent.ts).
 - **Strategy**: Transparent fallback between live Gemini bounded reasoning and deterministic negotiation drafting.
-- **Explicit State Machines**: Validated transitions across `DealStage`, `DeliveryStatus`, and `PaymentStatus` in [`policy.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/policy.ts).
-- **Transactional Outbox & Single-Use Command Claim**: `claimApprovalAndCreateOutbox` (`FOR UPDATE` in Postgres / `BEGIN IMMEDIATE` in SQLite) in [`db.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/db.ts) ensures concurrent web/Telegram clicks claim once and track `sent` vs `delivery_uncertain`.
-- **Repository & Durable Job Queue**: `creator_id`-scoped persistence and SQL-backed `background_jobs` + `notifications` ([`jobs.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/jobs.ts)), triggerable via Vercel Cron (`GET /api/jobs`) or `POST /api/jobs`.
+- **Explicit State Machines**: Validated transitions across `DealStage`, `DeliveryStatus`, and `PaymentStatus` in [`policy.ts`](src/lib/policy.ts).
+- **Transactional Outbox & Single-Use Command Claim**: `claimApprovalAndCreateOutbox` (`FOR UPDATE` in Postgres / `BEGIN IMMEDIATE` in SQLite) in [`db.ts`](src/lib/db.ts) validates revision, rate-card version, budget, and deliverables atomically before sending.
+- **Repository & Durable Job Queue**: Isolated multi-creator and sandbox persistence (`is_demo_account`), commercial `audit_logs`, and SQL-backed `background_jobs` ([`jobs.ts`](src/lib/jobs.ts)).
 
 ---
 
 ## Technology Stack
 
 - **Frontend / App Router**: Next.js `15.5.x`, React `19.1`, TypeScript `5.8`, Tailwind CSS `4.1`, `lucide-react`
-- **Database**: Dual-driver persistence ([`dbClient.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/dbClient.ts)) — hosted **PostgreSQL** (`pg`) when `DATABASE_URL` is set (Vercel / Neon / Supabase) with automatic **local SQLite WAL** fallback (`node:sqlite`, Node.js `>= 22.5`, tested on `24.12.0`) when `DATABASE_URL` is unset
-- **AI SDK**: `@google/genai` (`1.0.0`, default `gemini-2.5-flash`)
-- **Test Runner**: `vitest` (`46` automated tests across 2 suites)
+- **Database**: Dual-driver persistence ([`dbClient.ts`](src/lib/dbClient.ts)) — hosted **PostgreSQL** (`pg`) when `DATABASE_URL` is set with automatic **local SQLite WAL** fallback (`node:sqlite`, Node.js `>= 22.5`) when `DATABASE_URL` is unset
+- **AI SDK**: `@google/genai` (`^1.0.0`, default `gemini-2.5-flash`)
+- **Test Runner**: `vitest` (`52` automated tests across 2 suites)
 
 ---
 
@@ -93,7 +93,7 @@ npm install
 # 2. Configure optional environment variables
 cp .env.example .env.local
 
-# 3. Verify types, run all 46 unit/evaluation/security tests, and build
+# 3. Verify types, run all 52 unit/evaluation/security tests, and build
 npx tsc --noEmit
 npm test
 npm run build
@@ -102,13 +102,13 @@ npm run build
 npx next start -p 3005
 ```
 
-Demo sign-in uses the **Enter demo studio** button on `/`, or `ananya@creatorkit.local` / `creatorkit-demo` (overrideable via `CREATORKIT_INITIAL_EMAIL` and `CREATORKIT_INITIAL_PASSWORD` before first DB seed).
+Demo sign-in uses an isolated sandbox via the **Open demonstration workspace** button on `/` (seeded with a resettable sample creator workspace separate from real creator accounts), or email/password registration.
 
 ---
 
 ## Deployment Summary & Known Limitations
 
-- **Hosting & Vercel Support**: CreatorKit supports both **Vercel + hosted PostgreSQL** (via `DATABASE_URL` + [`vercel.json`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/vercel.json) daily cron at `09:00 UTC`) and **single-node VPS/container hosting** using local SQLite WAL. See [`DEPLOYMENT_GUIDE.md`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/DEPLOYMENT_GUIDE.md).
-- **External Integrations**: Live Instagram DMs require Meta App Review (`instagram_basic`, `instagram_manage_messages`) and `META_APP_SECRET`; Telegram requires `@BotFather` credentials and `TELEGRAM_WEBHOOK_SECRET`; Gemini requires `GEMINI_API_KEY`. When omitted, CreatorKit runs honestly in deterministic demonstration mode without claiming live connectivity.
+- **Hosting & Vercel Support**: CreatorKit supports both **Vercel + hosted PostgreSQL** (via `DATABASE_URL` + [`vercel.json`](vercel.json) daily cron at `09:00 UTC`) and **single-node VPS/container hosting** using local SQLite WAL. See [`DEPLOYMENT_GUIDE.md`](DEPLOYMENT_GUIDE.md).
+- **External Integrations**: Official Meta OAuth (`/api/integrations/instagram/connect`) and Graph DMs require `META_APP_ID`, `META_APP_SECRET`, `META_VERIFY_TOKEN`, and Meta App Review (`instagram_business_basic`, `instagram_business_manage_messages`) for external creator/brand production traffic; Telegram mobile approvals require `@BotFather` credentials and `TELEGRAM_WEBHOOK_SECRET`; Gemini requires `GEMINI_API_KEY`. When omitted, CreatorKit runs honestly in deterministic demonstration mode without claiming live connectivity.
 - **ESLint**: `eslint` and `eslint-config-next` are not included in `devDependencies`, so `npm run lint` prompts interactively until configured.
 - **Audited Transitive Warning**: `npm audit --omit=dev` flags 2 transitive findings (`postcss` via `next@15.5.x`, fixable only via breaking upgrade to `next@16.5.1`).

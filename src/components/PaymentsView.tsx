@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Edit3, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
+import { Check, Edit3, FileText, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
 import type { CreatorProfile, PaymentRecord, Thread } from "@/lib/types";
-import { formatMoney } from "./shared";
+import { PAYMENT_STATUS_META, formatMoney } from "./shared";
 import { EditorialPageHeader, SectionLabel, StudioButton } from "./ui";
 
 interface PaymentsViewProps {
@@ -37,6 +37,10 @@ export function PaymentsView({
   });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pendingOverpaymentConfirm, setPendingOverpaymentConfirm] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(25);
+  const [invoicePayment, setInvoicePayment] = useState<PaymentRecord | null>(null);
+  const [invoiceTaxLine, setInvoiceTaxLine] = useState("GST / Tax: Not added (creator self-declared ledger)");
   const [editingPayment, setEditingPayment] = useState<{
     id: string;
     amount: string;
@@ -65,11 +69,12 @@ export function PaymentsView({
     Math.max(0, totalAgreedValue - receivedTotal)
   );
 
-  async function addPayment(e: React.FormEvent) {
+  async function addPayment(e: React.FormEvent, allowOverpayment = false) {
     e.preventDefault();
     if (!form.threadId || form.amount <= 0) return;
     setBusy(true);
     setNotice(null);
+    setPendingOverpaymentConfirm(false);
     try {
       const res = await fetch("/api/payments", {
         method: "POST",
@@ -77,6 +82,7 @@ export function PaymentsView({
         body: JSON.stringify({
           action: "create",
           ...form,
+          allowOverpayment,
           invoiceReference: form.invoiceReference || null,
           dueDate: form.dueDate || null,
           notes: form.notes || null,
@@ -84,7 +90,11 @@ export function PaymentsView({
       });
       if (!res.ok) {
         const d = await res.json();
-        throw new Error(d.error || "Could not add payment record.");
+        const errMsg = d.error || "Could not add payment record.";
+        if (errMsg.toLowerCase().includes("allowoverpayment")) {
+          setPendingOverpaymentConfirm(true);
+        }
+        throw new Error(errMsg);
       }
       setForm({
         ...form,
@@ -93,6 +103,7 @@ export function PaymentsView({
         dueDate: "",
         notes: "",
       });
+      setNotice("Ledger entry recorded.");
       await onRefresh();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Error adding payment.");
@@ -148,6 +159,66 @@ export function PaymentsView({
       method: "DELETE",
     });
     await onRefresh();
+  }
+
+  function openPrintableInvoice(p: PaymentRecord) {
+    const deal = threads.find((t) => t.id === p.threadId);
+    const escape = (s: string) =>
+      s
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    const invRef = p.invoiceReference || `INV-${p.id.slice(0, 8).toUpperCase()}`;
+    const html = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>${escape(invRef)} — ${escape(p.brandName)}</title>
+<style>
+  body { font-family: Inter, -apple-system, sans-serif; color: #292824; background: #FFFDF9; padding: 40px; max-width: 720px; margin: 0 auto; line-height: 1.5; }
+  h1 { font-family: Georgia, serif; font-weight: 400; font-size: 30px; margin: 0 0 4px 0; }
+  .meta { color: #77736C; font-size: 13px; margin-bottom: 24px; border-bottom: 1px solid #DED8CD; padding-bottom: 16px; }
+  table { width: 100%; border-collapse: collapse; margin: 20px 0; }
+  th, td { border-bottom: 1px solid #DED8CD; padding: 10px 6px; text-align: left; font-size: 14px; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #77736C; }
+  .total { font-family: Georgia, serif; font-size: 24px; color: #843C48; text-align: right; margin-top: 12px; }
+  .note { margin-top: 24px; padding: 12px; background: #F7F4ED; border: 1px solid #DED8CD; font-size: 12px; color: #77736C; }
+</style>
+</head>
+<body>
+  <h1>${escape(profile.displayName)} (${escape(profile.handle)})</h1>
+  <div class="meta">
+    Invoice Reference: <strong>${escape(invRef)}</strong> · Issued via CreatorKit<br/>
+    Creator Email: ${escape(profile.email)} · Billing Currency: ${escape(p.currency)}
+  </div>
+  <p><strong>Bill To:</strong> ${escape(p.brandName)}${deal?.contactEmail ? ` (${escape(deal.contactEmail)})` : ""}</p>
+  <table>
+    <thead>
+      <tr><th>Description</th><th>Type</th><th>Due / Settlement</th><th style="text-align:right">Amount</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>${escape(deal?.deliverables.join(", ") || deal?.collaborationType || "Creator Collaboration Deliverables")}</td>
+        <td style="text-transform:capitalize">${escape(p.kind)}</td>
+        <td>${escape(p.status === "paid" ? `Settled ${p.paidAt || ""}` : p.dueDate || "Upon receipt")}</td>
+        <td style="text-align:right">${escape(formatMoney(p.amount, p.currency))}</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="total">Total: ${escape(formatMoney(p.amount, p.currency))}</p>
+  <p style="font-size:13px; color:#292824;"><strong>Payment Terms:</strong> ${escape(deal?.paymentTerms || profile.paymentTerms)}</p>
+  <p style="font-size:12px; color:#77736C;">${escape(invoiceTaxLine)}</p>
+  <div class="note">Creator-recorded invoice summary generated in CreatorKit. This document reflects creator-entered ledger entries and is not an automated bank settlement feed.</div>
+  <script>window.print();</script>
+</body>
+</html>`;
+    const win = window.open("", "_blank", "width=820,height=900");
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+    }
   }
 
   async function prepareFollowUp(payment: PaymentRecord) {
@@ -228,15 +299,30 @@ export function PaymentsView({
       </div>
 
       {notice && (
-        <div className="rounded-[7px] border border-[#DED8CD] bg-[#FFFDF9] px-4 py-2.5 text-xs text-[#292824]">
-          {notice}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[7px] border border-[#DED8CD] bg-[#FFFDF9] px-4 py-2.5 text-xs text-[#292824]">
+          <span>{notice}</span>
+          {pendingOverpaymentConfirm && (
+            <button
+              type="button"
+              onClick={(e) => addPayment(e, true)}
+              disabled={busy}
+              className="rounded-[6px] border border-[#843C48] bg-[#843C48] px-3 py-1 font-medium text-[#FFFDF9] hover:bg-[#6B303A]"
+            >
+              Confirm intentional overpayment
+            </button>
+          )}
         </div>
       )}
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Transaction / Invoice Ledger */}
         <section className="lg:col-span-8 space-y-4">
-          <SectionLabel>Invoice &amp; settlement ledger</SectionLabel>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <SectionLabel>Invoice &amp; settlement ledger</SectionLabel>
+            <span className="text-[11px] text-[#77736C]">
+              Creator-entered ledger records (not verified bank transfers)
+            </span>
+          </div>
           {payments.length === 0 ? (
             <div className="border-t border-b border-[#DED8CD] py-8 text-center text-sm text-[#77736C]">
               No payment entries recorded yet.
@@ -245,7 +331,7 @@ export function PaymentsView({
             <>
               {/* Mobile & Tablet Stacked Payment Cards (< lg) */}
               <div className="divide-y divide-[#DED8CD] rounded-[10px] border border-[#DED8CD] bg-[#FFFDF9] lg:hidden">
-                {payments.map((p) => (
+                {payments.slice(0, visibleCount).map((p) => (
                   <div key={p.id} className="p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -258,15 +344,9 @@ export function PaymentsView({
                         </p>
                       </div>
                       <span
-                        className={`shrink-0 rounded-[6px] border px-2 py-0.5 text-[11px] font-medium ${
-                          p.status === "paid"
-                            ? "border-[#C9D8C9] bg-[#EAF0EA] text-[#3A543A]"
-                            : p.status === "overdue"
-                              ? "border-[#E5C8C9] bg-[#F7E8E8] text-[#822C2F]"
-                              : "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]"
-                        }`}
+                        className={`shrink-0 rounded-[6px] border px-2 py-0.5 text-[11px] font-medium ${PAYMENT_STATUS_META[p.status]?.badgeClass ?? "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]"}`}
                       >
-                        {p.status}
+                        {PAYMENT_STATUS_META[p.status]?.label ?? p.status}
                       </span>
                     </div>
                     <div className="flex items-baseline justify-between gap-2 text-xs">
@@ -303,6 +383,14 @@ export function PaymentsView({
                       )}
                       <button
                         type="button"
+                        onClick={() => setInvoicePayment(p)}
+                        className="inline-flex min-h-[40px] items-center gap-1 rounded-[6px] border border-[#DED8CD] bg-[#FFFDF9] px-3 text-xs text-[#292824]"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        Invoice
+                      </button>
+                      <button
+                        type="button"
                         onClick={() =>
                           setEditingPayment({
                             id: p.id,
@@ -335,7 +423,7 @@ export function PaymentsView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#DED8CD]">
-                    {payments.map((p) => (
+                    {payments.slice(0, visibleCount).map((p) => (
                       <tr key={p.id}>
                         <td className="px-4 py-3.5">
                           <p className="font-medium text-[#292824]">
@@ -351,15 +439,9 @@ export function PaymentsView({
                         </td>
                         <td className="px-3 py-3.5 whitespace-nowrap">
                           <span
-                            className={`inline-block rounded-[6px] border px-2 py-0.5 text-[11px] font-medium ${
-                              p.status === "paid"
-                                ? "border-[#C9D8C9] bg-[#EAF0EA] text-[#3A543A]"
-                                : p.status === "overdue"
-                                  ? "border-[#E5C8C9] bg-[#F7E8E8] text-[#822C2F]"
-                                  : "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]"
-                            }`}
+                            className={`inline-block rounded-[6px] border px-2 py-0.5 text-[11px] font-medium ${PAYMENT_STATUS_META[p.status]?.badgeClass ?? "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]"}`}
                           >
-                            {p.status}
+                            {PAYMENT_STATUS_META[p.status]?.label ?? p.status}
                           </span>
                           <p className="mt-1 text-[11px] text-[#77736C]">
                             {p.status === "paid"
@@ -392,6 +474,15 @@ export function PaymentsView({
                             )}
                             <button
                               type="button"
+                              onClick={() => setInvoicePayment(p)}
+                              aria-label="Printable invoice"
+                              className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-[6px] border border-[#DED8CD] bg-[#FFFDF9] px-2 text-xs text-[#292824] hover:bg-[#EAE4D8]"
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              Invoice
+                            </button>
+                            <button
+                              type="button"
                               onClick={() =>
                                 setEditingPayment({
                                   id: p.id,
@@ -421,7 +512,58 @@ export function PaymentsView({
                   </tbody>
                 </table>
               </div>
+              {payments.length > visibleCount && (
+                <div className="pt-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((c) => c + 25)}
+                    className="rounded-[6px] border border-[#DED8CD] bg-[#FFFDF9] px-3 py-1.5 text-xs font-medium text-[#292824] hover:bg-[#EAE4D8]"
+                  >
+                    Show more ({payments.length - visibleCount} remaining)
+                  </button>
+                </div>
+              )}
             </>
+          )}
+
+          {invoicePayment && (
+            <div className="rounded-[10px] border border-[#843C48]/35 bg-[#FFFDF9] p-5 space-y-3 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <SectionLabel>Printable Invoice Preview (PDF)</SectionLabel>
+                  <p className="mt-1 font-editorial text-[19px] text-[#292824]">
+                    {invoicePayment.brandName} ·{" "}
+                    {formatMoney(invoicePayment.amount, invoicePayment.currency)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInvoicePayment(null)}
+                  className="rounded border border-[#DED8CD] px-2 py-1 text-[11px] text-[#77736C] hover:text-[#292824]"
+                >
+                  Close
+                </button>
+              </div>
+              <label className="block space-y-1">
+                <span className="font-medium text-[#292824]">
+                  Tax / GST or jurisdiction note (shown on invoice PDF)
+                </span>
+                <input
+                  value={invoiceTaxLine}
+                  onChange={(e) => setInvoiceTaxLine(e.target.value)}
+                  className="min-h-[38px] w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 text-xs text-[#292824]"
+                />
+              </label>
+              <div className="flex justify-end gap-2">
+                <StudioButton
+                  type="button"
+                  onClick={() => openPrintableInvoice(invoicePayment)}
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  Print / Save as PDF
+                </StudioButton>
+              </div>
+            </div>
           )}
 
           {editingPayment && (
@@ -527,6 +669,8 @@ export function PaymentsView({
                 <option value="partial">Partial</option>
                 <option value="final">Final</option>
                 <option value="full">Full</option>
+                <option value="refund">Refund / credit</option>
+                <option value="correction">Adjustment / correction</option>
               </select>
             </label>
             <label className="space-y-1">

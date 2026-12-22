@@ -1,6 +1,6 @@
 # CreatorKit Deployment Guide
 
-CreatorKit uses a **dual-driver persistence layer** ([`src/lib/dbClient.ts`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/src/lib/dbClient.ts)):
+CreatorKit uses a **dual-driver persistence layer** ([`src/lib/dbClient.ts`](src/lib/dbClient.ts)):
 - **Vercel / Serverless Production (`DATABASE_URL` set)**: Connects via `pg` to **PostgreSQL** (Neon, Supabase, or Vercel Postgres) and auto-initializes tables and initial workspace records on first request.
 - **Local Development / Offline Demo (`DATABASE_URL` unset)**: Falls back to built-in `node:sqlite` (`DatabaseSync`, WAL mode) stored at `./data/creatorkit.db`.
 
@@ -13,12 +13,13 @@ CreatorKit uses a **dual-driver persistence layer** ([`src/lib/dbClient.ts`](fil
 3. **Add Environment Variables** in Vercel Project Settings -> Environment Variables:
    - `DATABASE_URL`: your PostgreSQL connection string
    - `CREATORKIT_SESSION_SECRET`: 64-char random hex (`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
-   - `NEXT_PUBLIC_APP_URL`: your Vercel HTTPS URL (e.g. `https://creatorkit.vercel.app`)
+   - `CREATORKIT_TOKEN_KEY`: optional AES-256-GCM key seed for encrypting per-creator Instagram OAuth tokens at rest
+   - `NEXT_PUBLIC_APP_URL`: your Vercel HTTPS URL (e.g. `https://creatorkit-hazel.vercel.app`)
    - `COOKIE_SECURE=true`
    - `CRON_SECRET`: strong random secret (Vercel Cron automatically passes `Authorization: Bearer <CRON_SECRET>` to `GET /api/jobs`)
    - `CREATORKIT_INITIAL_EMAIL` & `CREATORKIT_INITIAL_PASSWORD`: non-default sign-in credentials before first boot
-   - Optional integrations: `GEMINI_API_KEY`, `INSTAGRAM_ACCESS_TOKEN`, `INSTAGRAM_ACCOUNT_ID`, `META_VERIFY_TOKEN`, `META_APP_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`
-4. **Scheduled Automation (`vercel.json`)**: Included [`vercel.json`](file:///c:/Users/susanna/OneDrive/Desktop/CreatorKit/vercel.json) runs `GET /api/jobs` daily at `09:00 UTC` (Vercel Hobby plan limit; Pro plans can tighten `"0 * * * *"`).
+   - Optional integrations: `GEMINI_API_KEY`, `GEMINI_TIMEOUT_MS`, `GEMINI_MAX_RETRIES`, `META_APP_ID`, `META_APP_SECRET`, `META_VERIFY_TOKEN`, `INSTAGRAM_ACCESS_TOKEN`, `INSTAGRAM_ACCOUNT_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`
+4. **Scheduled Automation (`vercel.json`)**: Included [`vercel.json`](vercel.json) runs `GET /api/jobs` daily at `09:00 UTC` (Vercel Hobby plan limit; Pro plans can tighten `"0 * * * *"`).
 5. **Verify Live Deployment**: Visit `https://your-app.vercel.app/api/health` and confirm `{"status":"ok","database":"postgres"}`.
 
 ---

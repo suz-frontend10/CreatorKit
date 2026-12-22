@@ -549,6 +549,38 @@ export function IntegrationsView({
           title="Instagram (Meta Graph API)"
           info={integrationStatus.instagram}
           extra={`Callback: ${origin}/api/webhooks/instagram`}
+          footer={
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {integrationStatus.instagramOAuthConfigured ? (
+                <a
+                  href="/api/integrations/instagram/connect"
+                  className="inline-flex min-h-[34px] items-center rounded-[6px] bg-[#843C48] px-3 text-xs font-medium text-[#FFFDF9] hover:bg-[#6B303A]"
+                >
+                  {integrationStatus.instagramConfigured
+                    ? "Reconnect Instagram"
+                    : "Connect Instagram (OAuth)"}
+                </a>
+              ) : (
+                <span className="text-[11px] text-[#77736C]">
+                  OAuth ready once META_APP_ID &amp; META_APP_SECRET are set
+                </span>
+              )}
+              {integrationStatus.instagramUsername && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await fetch("/api/integrations/instagram/connect", {
+                      method: "DELETE",
+                    });
+                    window.location.reload();
+                  }}
+                  className="inline-flex min-h-[34px] items-center rounded-[6px] border border-[#DED8CD] bg-[#F7F4ED] px-2.5 text-xs font-medium text-[#292824] hover:bg-[#EAE4D8]"
+                >
+                  Disconnect
+                </button>
+              )}
+            </div>
+          }
         />
         <IntegrationCard
           title="Telegram Mobile Approvals"
@@ -667,15 +699,19 @@ function IntegrationCard({
   title,
   info,
   extra,
+  footer,
 }: {
   title: string;
   info: IntegrationItemStatus;
   extra: string;
+  footer?: React.ReactNode;
 }) {
   const badgeClass =
     info.status === "connected"
       ? "border-[#C9D8C9] bg-[#EAF0EA] text-[#3A543A]"
-      : info.status === "action_required"
+      : info.status === "action_required" ||
+          info.status === "connection_expired" ||
+          info.status === "permission_restricted"
         ? "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]"
         : "border-[#DED8CD] bg-[#F7F4ED] text-[#77736C]";
 
@@ -696,6 +732,7 @@ function IntegrationCard({
         </p>
       )}
       <p className="truncate text-[11px] text-[#77736C]">{extra}</p>
+      {footer}
     </div>
   );
 }
@@ -733,6 +770,7 @@ export function AccountSettingsView({
             currency: form.currency,
             timezone: form.timezone,
             sharePricingInTelegram: form.sharePricingInTelegram,
+            telegramChatId: form.telegramChatId?.trim() || null,
             availability: form.availability,
           },
         }),
@@ -861,6 +899,19 @@ export function AccountSettingsView({
               value={form.avgReelViews}
               onChange={(e) =>
                 setForm({ ...form, avgReelViews: Number(e.target.value) })
+              }
+              className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
+            />
+          </label>
+          <label className="space-y-1 sm:col-span-2">
+            <span className="font-medium text-[#292824]">
+              Personal Telegram Chat ID (optional)
+            </span>
+            <input
+              placeholder="e.g. 123456789 (authorizes your Telegram chat for approvals)"
+              value={form.telegramChatId ?? ""}
+              onChange={(e) =>
+                setForm({ ...form, telegramChatId: e.target.value || null })
               }
               className="w-full rounded-[7px] border border-[#DED8CD] bg-[#F7F4ED] px-3 py-2 text-sm text-[#292824]"
             />

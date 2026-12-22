@@ -2,6 +2,7 @@ import { CreatorKitApp } from "@/components/CreatorKitApp";
 import { LandingEntry } from "@/components/LandingEntry";
 import {
   getCreatorProfile,
+  getInstagramConnectionForCreator,
   getThreadWithMessages,
   listApprovalsForCreator,
   listBrandSummaries,
@@ -36,7 +37,9 @@ export default async function HomePage() {
   const selectedThread = threads[0]
     ? await getThreadWithMessages(threads[0].id, session.creatorId)
     : null;
-  const integrationStatus = getIntegrationStatus();
+  const integrationStatus = getIntegrationStatus(
+    await getInstagramConnectionForCreator(session.creatorId)
+  );
 
   return (
     <CreatorKitApp

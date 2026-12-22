@@ -142,6 +142,41 @@ export function ImportBriefModal({
                   Note: {w}
                 </p>
               ))}
+              {preview.duplicateMatch && (
+                <p className="rounded-[6px] border border-[#E5C8C9] bg-[#F7E8E8] px-2.5 py-1.5 text-[12px] text-[#822C2F]">
+                  Possible duplicate of existing thread with{" "}
+                  <strong>{preview.duplicateMatch.brandName}</strong>:{" "}
+                  {preview.duplicateMatch.reason}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-1.5 pt-1 text-[10px]">
+                {Object.entries(preview.provenance).map(([field, source]) => (
+                  <span
+                    key={field}
+                    className={`rounded-[5px] border px-2 py-0.5 ${
+                      source === "brand_stated"
+                        ? "border-[#C9D8C9] bg-[#EAF0EA] text-[#3A543A]"
+                        : source === "inferred"
+                          ? "border-[#E4D5BC] bg-[#F5EEE2] text-[#73521D]"
+                          : "border-[#DED8CD] bg-[#FFFDF9] text-[#77736C]"
+                    }`}
+                  >
+                    {field}: {source.replace("_", " ")}
+                  </span>
+                ))}
+              </div>
+              {preview.clarifyingQuestions.length > 0 && (
+                <div className="border-t border-[#DED8CD] pt-2">
+                  <p className="text-[11px] font-medium text-[#292824]">
+                    Suggested clarification questions:
+                  </p>
+                  {preview.clarifyingQuestions.map((q, i) => (
+                    <p key={i} className="text-[11px] text-[#77736C]">
+                      – {q}
+                    </p>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

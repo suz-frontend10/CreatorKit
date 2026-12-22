@@ -33,6 +33,16 @@ export interface ImportedBriefPreview {
   revisionsRequested: number | null;
   suitability: SuitabilityAssessment;
   warnings: string[];
+  clarifyingQuestions: string[];
+  provenance: Record<
+    "brandName" | "proposedBudget" | "deliverables" | "usageRights" | "exclusivity" | "timeline",
+    "brand_stated" | "inferred" | "missing"
+  >;
+  duplicateMatch: {
+    threadId: string;
+    brandName: string;
+    reason: string;
+  } | null;
   rawText: string;
 }
 
@@ -234,6 +244,37 @@ export async function extractCollaborationBrief(
     );
   }
 
+  const normalizedSnippet = clean.slice(0, 90).toLowerCase();
+  const possibleDup = activeThreads.find((t) => {
+    if (t.archived) return false;
+    const sameEmail =
+      Boolean(emailMatch?.[0]) &&
+      t.contactEmail?.toLowerCase() === emailMatch?.[0]?.toLowerCase();
+    const sameBrandAndBudget =
+      Boolean(brandName) &&
+      (t.brandName || "").toLowerCase() === brandName?.toLowerCase() &&
+      proposedBudget !== null &&
+      t.proposedBudget === proposedBudget;
+    const sameSnippet =
+      normalizedSnippet.length >= 25 &&
+      t.lastMessagePreview.toLowerCase().includes(normalizedSnippet.slice(0, 45));
+    return sameEmail || sameBrandAndBudget || sameSnippet;
+  });
+
+  const clarifyingQuestions: string[] = [];
+  if (proposedBudget === null) {
+    clarifyingQuestions.push("What budget range or compensation structure is allocated for this campaign?");
+  }
+  if (!usageRightsRequested) {
+    clarifyingQuestions.push("Do you need organic posting only, or paid whitelisting / ad usage rights (and for how many days)?");
+  }
+  if (!publishDate && !submissionDate) {
+    clarifyingQuestions.push("What are the target draft submission and live publishing dates?");
+  }
+  if (!paymentTerms) {
+    clarifyingQuestions.push("What payment schedule applies (e.g. 50% on agreement, 50% Net 15)?");
+  }
+
   return {
     brandName,
     senderHandle,
@@ -253,6 +294,22 @@ export async function extractCollaborationBrief(
     revisionsRequested,
     suitability,
     warnings,
+    clarifyingQuestions,
+    provenance: {
+      brandName: fromLine?.[1] ? "brand_stated" : brandName ? "inferred" : "missing",
+      proposedBudget: proposedBudget !== null ? "brand_stated" : "missing",
+      deliverables: deliverables.length > 0 ? "brand_stated" : "missing",
+      usageRights: usageRightsRequested ? "brand_stated" : "missing",
+      exclusivity: exclusivityRequested ? "brand_stated" : "missing",
+      timeline: publishDate || submissionDate ? "brand_stated" : timeline ? "inferred" : "missing",
+    },
+    duplicateMatch: possibleDup
+      ? {
+          threadId: possibleDup.id,
+          brandName: possibleDup.brandName || possibleDup.senderName,
+          reason: "Matches existing collaboration contact, budget, or brief excerpt.",
+        }
+      : null,
     rawText: clean,
   };
 }

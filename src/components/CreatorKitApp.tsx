@@ -518,6 +518,29 @@ export function CreatorKitApp({
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        {(initialSession.isDemoWorkspace || profile.isDemoAccount) && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[9px] border border-[#DED8CD] bg-[#EAE4D8]/75 px-4 py-2.5 text-[12px] text-[#292824]">
+            <p>
+              <span className="font-semibold">Demo Sandbox:</span> Isolated fictional workspace. Real Instagram, Telegram, and payment transfers are disabled.
+            </p>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await fetch("/api/auth", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ action: "reset_demo" }),
+                });
+                if (res.ok) {
+                  await refreshAll();
+                }
+              }}
+              className="rounded-[6px] border border-[#DED8CD] bg-[#FFFDF9] px-3 py-1.5 text-[11px] font-medium text-[#292824] hover:border-[#843C48]/60"
+            >
+              Reset demo data
+            </button>
+          </div>
+        )}
         {nav === "today" && (
           <OverviewView
             profile={profile}

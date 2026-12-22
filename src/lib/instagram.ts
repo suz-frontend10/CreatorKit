@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { IntegrationStatus } from "./types";
+import type { InstagramConnectionRecord, IntegrationStatus } from "./types";
 
 export interface ParsedInstagramDm {
   senderId: string;
@@ -10,40 +10,80 @@ export interface ParsedInstagramDm {
   isEcho?: boolean;
 }
 
-export function getIntegrationStatus(): IntegrationStatus {
+export function getIntegrationStatus(
+  dbConnection?: InstagramConnectionRecord | null
+): IntegrationStatus {
   const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
   const geminiModel = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
   const instagramToken = process.env.INSTAGRAM_ACCESS_TOKEN?.trim();
+  const instagramOAuthConfigured = Boolean(
+    process.env.META_APP_ID?.trim() && process.env.META_APP_SECRET?.trim()
+  );
   const metaVerifyTokenSet = Boolean(process.env.META_VERIFY_TOKEN?.trim());
   const metaAppSecretSet = Boolean(process.env.META_APP_SECRET?.trim());
   const tgToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const tgChat = process.env.TELEGRAM_CHAT_ID?.trim();
   const telegramConfigured = Boolean(tgToken && tgChat);
 
-  const instagram = instagramToken
-    ? metaAppSecretSet
+  const hasValidDbIg =
+    dbConnection && dbConnection.status === "connected";
+
+  const instagram = dbConnection
+    ? dbConnection.status === "connection_expired"
       ? {
-          status: "connected" as const,
-          label: "Connected",
-          detail:
-            "Instagram Graph API token and webhook signature verification are configured. Meta App Review is required for external brand accounts in production.",
-        }
-      : {
-          status: "action_required" as const,
-          label: "Action required",
-          detail:
-            "Instagram token is set, but META_APP_SECRET is missing so incoming webhook signatures are not enforced.",
+          status: "connection_expired" as const,
+          label: "Reconnect required",
+          detail: `Instagram connection${dbConnection.igUsername ? ` (@${dbConnection.igUsername})` : ""} expired or was revoked. Reauthorize to resume live DM sending.`,
           actionHint:
-            "Add META_APP_SECRET from your Meta App Dashboard before enabling live production traffic.",
+            "Click Reconnect Instagram to issue a fresh long-lived Meta OAuth token.",
         }
-    : {
-        status: "not_connected" as const,
-        label: "Not connected",
-        detail:
-          "Official Instagram Professional account credentials are not configured. Inbound testing runs in local demonstration mode.",
-        actionHint:
-          "Connect a Meta Instagram Professional account with instagram_basic and instagram_manage_messages permissions.",
-      };
+      : dbConnection.status === "permission_restricted"
+        ? {
+            status: "permission_restricted" as const,
+            label: "Permission restricted",
+            detail:
+              "Instagram Messaging permission is restricted (Meta App Review required for external accounts in Live mode).",
+            actionHint:
+              "Verify instagram_business_manage_messages Advanced Access in Meta App Dashboard.",
+          }
+        : metaAppSecretSet
+          ? {
+              status: "connected" as const,
+              label: "Connected",
+              detail: `Connected via Official Instagram Login${dbConnection.igUsername ? ` (@${dbConnection.igUsername})` : ""}. Encrypted OAuth token and webhook signatures active.`,
+            }
+          : {
+              status: "action_required" as const,
+              label: "Action required",
+              detail: `Instagram account connected${dbConnection.igUsername ? ` (@${dbConnection.igUsername})` : ""}, but META_APP_SECRET is missing so incoming webhook signatures are not enforced.`,
+              actionHint:
+                "Add META_APP_SECRET in environment settings to enforce Meta HMAC webhook verification.",
+            }
+    : instagramToken
+      ? metaAppSecretSet
+        ? {
+            status: "connected" as const,
+            label: "Connected",
+            detail:
+              "Instagram Graph API token and webhook signature verification are configured. Meta App Review is required for external brand accounts in production.",
+          }
+        : {
+            status: "action_required" as const,
+            label: "Action required",
+            detail:
+              "Instagram token is set, but META_APP_SECRET is missing so incoming webhook signatures are not enforced.",
+            actionHint:
+              "Add META_APP_SECRET from your Meta App Dashboard before enabling live production traffic.",
+          }
+      : {
+          status: "not_connected" as const,
+          label: "Not connected",
+          detail:
+            "Official Instagram Professional account credentials are not configured. Inbound testing runs in local demonstration mode.",
+          actionHint: instagramOAuthConfigured
+            ? "Click Connect Instagram to link your Instagram Professional account."
+            : "Set META_APP_ID and META_APP_SECRET (with instagram_business_basic & instagram_business_manage_messages) to connect via OAuth.",
+        };
 
   const telegram = telegramConfigured
     ? {
@@ -88,7 +128,9 @@ export function getIntegrationStatus(): IntegrationStatus {
   return {
     geminiConfigured,
     geminiModel,
-    instagramConfigured: Boolean(instagramToken),
+    instagramConfigured: Boolean(hasValidDbIg || instagramToken),
+    instagramOAuthConfigured,
+    instagramUsername: dbConnection?.igUsername ?? null,
     metaVerifyTokenSet,
     metaAppSecretSet,
     telegramConfigured,
@@ -177,15 +219,23 @@ export function parseInstagramWebhookEvents(
 
 export async function sendInstagramDm(
   recipientId: string,
-  text: string
+  text: string,
+  overrideAuth?: {
+    accessToken: string;
+    accountId?: string;
+    authKind?: "instagram_login" | "page_graph";
+  }
 ): Promise<{
   delivered: boolean;
   uncertain?: boolean;
+  tokenExpired?: boolean;
   channel: "instagram" | "simulator";
   externalMessageId: string | null;
   warning?: string;
 }> {
-  const token = process.env.INSTAGRAM_ACCESS_TOKEN?.trim();
+  const token =
+    overrideAuth?.accessToken?.trim() ||
+    process.env.INSTAGRAM_ACCESS_TOKEN?.trim();
   if (!token) {
     return {
       delivered: false,
@@ -196,8 +246,15 @@ export async function sendInstagramDm(
     };
   }
 
-  const accountId = process.env.INSTAGRAM_ACCOUNT_ID?.trim() || "me";
-  const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(accountId)}/messages`;
+  const accountId =
+    overrideAuth?.accountId?.trim() ||
+    process.env.INSTAGRAM_ACCOUNT_ID?.trim() ||
+    "me";
+  const graphHost =
+    overrideAuth?.authKind === "instagram_login"
+      ? "graph.instagram.com"
+      : "graph.facebook.com";
+  const url = `https://${graphHost}/v21.0/${encodeURIComponent(accountId)}/messages`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
@@ -232,12 +289,18 @@ export async function sendInstagramDm(
   if (!response.ok) {
     const errorText = await response.text();
     const isTransient = response.status >= 500 || response.status === 429;
+    const isTokenExpired =
+      response.status === 401 ||
+      (response.status === 400 && /\"code\"\s*:\s*190\b/i.test(errorText));
     return {
       delivered: false,
       uncertain: isTransient,
+      tokenExpired: isTokenExpired,
       channel: "instagram",
       externalMessageId: null,
-      warning: `Could not send through Instagram (${response.status}). Please send manually or reconnect your account. (${errorText.slice(0, 120)})`,
+      warning: isTokenExpired
+        ? "Instagram OAuth session expired or was revoked. Reconnect your account in Integrations; reply preserved locally."
+        : `Could not send through Instagram (${response.status}). Please send manually or reconnect your account. (${errorText.slice(0, 120)})`,
     };
   }
 

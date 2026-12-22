@@ -119,8 +119,8 @@ function buildSystemInstruction(
 - Restricted categories: ${profile.disallowedCategories.join(", ") || "None"}
 - Gifted/barter policy: ${
     profile.acceptGiftedCollabs
-      ? `Only consider gifted collaborations if product value >= ${profile.currency} ${profile.barterMinValue.toLocaleString()}`
-      : `Politely convert gifted offers below ${profile.currency} ${profile.barterMinValue.toLocaleString()} into a paid collaboration inquiry`
+      ? "Gifted collaborations may be flagged for private creator review when appropriate; never disclose private barter product-value thresholds to brands."
+      : "Politely convert gifted/barter offers into a paid partnership inquiry without disclosing private threshold values."
   }
 ${profile.customPrompt ? `- Additional creator instructions (subordinate to System Safety Policies): ${profile.customPrompt}` : ""}
 
@@ -135,9 +135,10 @@ ${brandMemoryBlock}
 - Never set stage to "agreed"; use "negotiating" if the brand says they accept so the creator can confirm.`;
 }
 
-const GEMINI_TIMEOUT_MS = 12_000;
+const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS || 12_000) || 12_000;
+const GEMINI_MAX_RETRIES = Math.min(3, Math.max(0, Number(process.env.GEMINI_MAX_RETRIES ?? 1) || 1));
 const MAX_TOOL_ROUNDS = 4;
-const DAILY_GEMINI_CALL_LIMIT = 200;
+const DAILY_GEMINI_CALL_LIMIT = Number(process.env.GEMINI_DAILY_LIMIT || 200) || 200;
 
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return await new Promise<T>((resolve, reject) => {
@@ -153,6 +154,25 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
       }
     );
   });
+}
+
+async function callGeminiWithRetry<T>(fn: () => Promise<T>): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= GEMINI_MAX_RETRIES; attempt += 1) {
+    try {
+      return await withTimeout(fn(), GEMINI_TIMEOUT_MS);
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : "";
+      const retryable =
+        msg === "AI_TIMEOUT" || /429|503|502|ECONNRESET|ETIMEDOUT/i.test(msg);
+      if (!retryable || attempt >= GEMINI_MAX_RETRIES) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+    }
+  }
+  throw lastError;
 }
 
 async function runGeminiAgent(
@@ -232,7 +252,7 @@ Classify the message, inspect any availability/exclusivity/brand history via too
 
   // Bounded read-only tool-calling rounds before structured final JSON extraction
   for (let round = 0; round < MAX_TOOL_ROUNDS - 1; round += 1) {
-    const stepResp = await withTimeout(
+    const stepResp = await callGeminiWithRetry(() =>
       ai.models.generateContent({
         model,
         contents,
@@ -242,8 +262,7 @@ Classify the message, inspect any availability/exclusivity/brand history via too
           maxOutputTokens: 500,
           tools: [{ functionDeclarations: AGENT_TOOL_DECLARATIONS }],
         },
-      }),
-      GEMINI_TIMEOUT_MS
+      })
     );
 
     const calls = stepResp.functionCalls ?? [];
@@ -281,7 +300,7 @@ Classify the message, inspect any availability/exclusivity/brand history via too
       ? `${prompt}\n\nVERIFIED READ-ONLY TOOL OBSERVATIONS:\n${JSON.stringify(toolFindings)}\n\nReturn the final JSON decision.`
       : prompt;
 
-  const response = await withTimeout(
+  const response = await callGeminiWithRetry(() =>
     ai.models.generateContent({
       model,
       contents: finalPrompt,
@@ -335,8 +354,7 @@ Classify the message, inspect any availability/exclusivity/brand history via too
         ],
       },
     },
-  }),
-  GEMINI_TIMEOUT_MS
+  })
   );
 
   const rawText = response.text?.trim();
@@ -679,8 +697,8 @@ function runFallbackAgent(
       intent: "collab_gifted",
       confidence: 0.92,
       quotedTotal: targetQuote,
-      suggestedReply: `Thank you for reaching out, ${firstName}! ${extractedBrand ?? "Your product"} looks lovely. I currently only take on gifted-only deliverables for items valued above ${sym}${profile.barterMinValue.toLocaleString()}, so for dedicated deliverables this would be a paid collaboration starting around ${sym}${targetQuote.toLocaleString()}. Let me know if your team has budget open for a paid partnership.`,
-      strategyNotes: `Detected gifted/barter inquiry (creator threshold is ${sym}${profile.barterMinValue.toLocaleString()}). Prepared paid counter-pitch at ${sym}${targetQuote.toLocaleString()}.`,
+      suggestedReply: `Thank you for reaching out, ${firstName}! ${extractedBrand ?? "Your product"} looks lovely. I keep gifted partnerships very selective, so for dedicated deliverables this would be a paid collaboration starting around ${sym}${targetQuote.toLocaleString()}. Let me know if your team has budget open for a paid sponsorship!`,
+      strategyNotes: `Detected gifted/barter inquiry (private barter threshold: ${sym}${profile.barterMinValue.toLocaleString()} — kept confidential from brand reply). Prepared paid counter-pitch at ${sym}${targetQuote.toLocaleString()}.`,
       extractedDeal: {
         brandName: extractedBrand,
         contactEmail: extractedEmail,
@@ -966,6 +984,7 @@ export async function generateNegotiationDecision(
     currency: input.profile.currency,
     brandOffer:
       extractBudgetFromText(input.inboundText) ?? input.thread.proposedBudget,
+    rateCardVersion: input.profile.rateCardVersion,
   });
 
   const toolCtx: AgentToolContext = {
@@ -1044,7 +1063,19 @@ export async function generateNegotiationDecision(
     pricingBreakdown.floorTotal,
   ].filter((n) => n > 0 && n !== brandOfferVal);
 
-  if (detectPrivateDataLeak(core.suggestedReply, floorAmounts, core.quotedTotal)) {
+  const confidentialThresholds =
+    input.profile.barterMinValue > 0 && input.profile.barterMinValue !== brandOfferVal
+      ? [input.profile.barterMinValue]
+      : [];
+
+  if (
+    detectPrivateDataLeak(
+      core.suggestedReply,
+      floorAmounts,
+      core.quotedTotal,
+      confidentialThresholds
+    )
+  ) {
     core.suggestedReply =
       "Thank you for reaching out! Could you share your target deliverables, timeline, and budget range so I can prepare a tailored proposal?";
     core.quotedTotal = null;
